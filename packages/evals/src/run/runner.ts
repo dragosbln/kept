@@ -136,7 +136,7 @@ export async function runOnce(
   let fixtures: MaterializedFixtures;
 
   try {
-    fixtures = materializeFixtures(evalCase, clock.now());
+    fixtures = materializeFixtures(evalCase.fixtures, clock.now());
   } catch (error) {
     return {
       status: 'error',
@@ -150,7 +150,8 @@ export async function runOnce(
   const { orders, refundedItems, priorRefunds } = fixtures;
 
   const world: RunWorld = {
-    evalCase,
+    storeId: evalCase.storeId,
+    knowledgeBase: evalCase.fixtures.knowledgeBase,
     clock,
     orders,
     refundedItems,

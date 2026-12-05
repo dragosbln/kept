@@ -72,7 +72,7 @@ export type {
 export { RunFailure, notImplemented } from './run/errors.js';
 export { createRunClock } from './run/clock.js';
 export { FIXTURE_STAMP, materializeFixtures } from './run/fixtures.js';
-export type { MaterializedFixtures } from './run/fixtures.js';
+export type { FixtureSeed, MaterializedFixtures } from './run/fixtures.js';
 export {
   buildObservation,
   resolveRefund,

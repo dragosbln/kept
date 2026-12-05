@@ -136,12 +136,9 @@ function createFactory(
     const policyEngine = new PolicyEngine(world.policy, { now, faultToggles: world.faultToggles });
     // An empty knowledge base is a service over no rows: every search is a
     // no_match, the host's policy-search-off path without the boot check.
-    const retrieval =
-      world.evalCase.fixtures.knowledgeBase === 'empty'
-        ? { retrieval: stubRetrievalService() }
-        : {};
+    const retrieval = world.knowledgeBase === 'empty' ? { retrieval: stubRetrievalService() } : {};
     const agent = await createAgentService(
-      { ...config, storeId: world.evalCase.storeId, faultToggles: world.faultToggles },
+      { ...config, storeId: world.storeId, faultToggles: world.faultToggles },
       {
         backend,
         ledger,
