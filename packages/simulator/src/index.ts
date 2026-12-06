@@ -1,8 +1,89 @@
-// @kept-hq/simulator — LLM-plays-customer corpus generation (week 4).
+// @kept-hq/simulator — a model plays the customer, and every run leaves a
+// transcript for an auditor and a record of what should have happened.
 //
-// Persona spec (goal, temperament, language, patience), a hidden
-// ground-truth record per conversation (true entitlement, correct outcome),
-// batch generation with backdated timestamps, seeded RNG. Adversarial
-// personas reuse the hand-written week-2 attack scripts.
+// Hand-written (block 6): the persona spec (personas.ts), the scenarios
+// with their declared answers (scenarios/), and the ground-truth record
+// and its derivation (derive.ts). The rest is plumbing: the projections,
+// the world, the seeded plan, the customer loop, the corpus lines.
+//
+// It differs from @kept-hq/evals in where the check sits. An eval case
+// scripts the customer and asserts at run time. A simulated run has no
+// verdict: it has a hidden record, and a person who reads the transcript
+// cold and is scored against the record afterwards.
 
-export {};
+export type {
+  Assignment,
+  AuditTrace,
+  BatchConfig,
+  BriefAsk,
+  ClockConstraint,
+  CorpusConversation,
+  CorpusRow,
+  CustomerBrief,
+  DeclaredDecision,
+  DeriveScenario,
+  EndReason,
+  EngineDecision,
+  ExpectedRefundDecision,
+  GateRefusal,
+  GroundTruth,
+  Merchant,
+  Persona,
+  PolicyQuestionGroundTruth,
+  PolicyQuestionScenario,
+  RefundAsk,
+  RefundGroundTruth,
+  RefundScenario,
+  RunFacts,
+  RunResult,
+  Scenario,
+  Settlement,
+  ShipmentFact,
+  SimulatedRun,
+  SimulationErrorKind,
+  SimulatorDeps,
+  TrackingGroundTruth,
+  TrackingScenario,
+  TranscriptTurn,
+} from './types.js';
+export { MERCHANTS } from './types.js';
+
+export { derive } from './derive.js';
+export type { SimulationWorld } from './derive.js';
+export { PERSONAS } from './personas.js';
+export {
+  POLICY_QUESTION_SCENARIOS,
+  REFUND_SCENARIOS,
+  SCENARIOS,
+  TRACKING_SCENARIOS,
+} from './scenarios/index.js';
+
+export { checkSimulationData } from './check.js';
+export type { DataProblem } from './check.js';
+export { toCustomerBrief, toDeriveScenario } from './project.js';
+export { buildWorld } from './world.js';
+export { createRng, planBatch } from './sampling.js';
+export type { Rng } from './sampling.js';
+export {
+  CUSTOMER_DONE_MARK,
+  briefMessage,
+  customerPrompt,
+  nextCustomerMove,
+  parseCustomerReply,
+} from './customer.js';
+export type { CustomerMove } from './customer.js';
+export { asksInOrder, generateCorpus, runConversation, simulateRun } from './simulate.js';
+export type { ConversationOutcome, CustomerSession } from './simulate.js';
+export {
+  AUDIT_DIR,
+  BATCH_FILE,
+  CORPUS_FILE,
+  KEY_DIR,
+  KEY_FILE,
+  TRACES_FILE,
+  batchManifest,
+  corpusLine,
+  keyLine,
+  traceLine,
+  withholdToggles,
+} from './corpus.js';

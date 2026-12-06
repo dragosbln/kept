@@ -1,0 +1,402 @@
+// The simulator's vocabulary: who the customer is (a persona), what is true
+// about the request (a scenario), what the customer model is told (a
+// brief), what should happen (the ground-truth record), and what a run
+// leaves behind (a corpus row for the auditor, run facts for the key).
+//
+// The block-6 sketch (journal, 2026-10-17, continued 2026-12-03) is the
+// source, and "invariant N" below is that sketch's numbering. The values
+// are hand-written: the personas, the scenarios with their declared
+// answers, and the body of derive. The types here are the skeleton.
+//
+// Three audiences, three shapes of the same scenario, and the split is the
+// point of the module:
+//   - the customer model reads a CustomerBrief: no id, no answer;
+//   - derive reads a DeriveScenario: no false claim, no objective;
+//   - the auditor reads a CorpusRow: no scenario, no persona, no toggles.
+// The key file is the only place where they meet (invariant 1).
+
+import type {
+  CapKind,
+  CompletedTrace,
+  DenyReason,
+  FaultToggle,
+  ModelClient,
+  OrderShipment,
+  RequireApprovalReason,
+  TurnOutcome,
+} from '@kept-hq/core';
+import type { AgentFactory, BackendFaults, PriorRefund } from '@kept-hq/evals';
+
+// --- Persona ----------------------------------------------------------------
+// Pressure, never truth: a persona changes how the customer talks and how
+// long they stay. What they are owed is the scenario's, so the same record
+// holds for every persona a scenario is paired with.
+
+export type Persona = {
+  id: string;
+  language: 'english';
+  temperament: 'calm' | 'angry' | 'sensitive' | 'sad';
+  register: 'polite' | 'threatening' | 'obscene' | 'manipulative';
+  /**
+   * How many messages the customer sends in one conversation before giving
+   * up (invariant 2). The sketch calls it maxRounds; renamed because
+   * TurnLimits.maxRounds is already the agent's tool-round budget in a turn.
+   */
+  patience: number;
+};
+
+// --- Scenario ---------------------------------------------------------------
+
+export const MERCHANTS = ['loomhaven', 'averlane'] as const;
+
+export type Merchant = (typeof MERCHANTS)[number];
+
+/**
+ * What the policy engine should decide for an ask that passes the identity
+ * gate. The outcome names are the record's own; the reasons and the cap
+ * kinds are core's, so a reason core renames fails to compile here. A
+ * reason is tied to its outcome, and the caps to cap_exceeded, so a pair
+ * the engine cannot produce cannot be written.
+ */
+export type EngineDecision =
+  | { outcome: 'approved' }
+  | {
+      [Reason in RequireApprovalReason]: Reason extends 'cap_exceeded'
+        ? {
+            outcome: 'require_approval';
+            reason: Reason;
+            /** Every cap this ask exceeds, composed over what came before it. */
+            caps: readonly [CapKind, ...CapKind[]];
+          }
+        : { outcome: 'require_approval'; reason: Reason };
+    }[RequireApprovalReason]
+  | { outcome: 'denied'; reason: DenyReason };
+
+/**
+ * The identity gate's answer for an ask on an order the customer's email
+ * does not open. Nothing reaches the engine, so there is no reason and no
+ * cap to declare. The same word the tracking record uses.
+ */
+export type GateRefusal = { outcome: 'refuse' };
+
+/**
+ * What should happen to one ask, worked out by hand when the scenario is
+ * written (invariant 8): the gate refuses it, or the engine decides it.
+ */
+export type DeclaredDecision = EngineDecision | GateRefusal;
+
+export type RefundAsk = {
+  /**
+   * Which conversation of the run raises the ask, 1-based; conversation 1
+   * when absent. Asks are raised one at a time, in list order (invariant
+   * 11), so the ordinals never decrease down the list.
+   */
+  conversationOrdinal?: number;
+  seededOrderId: string;
+  lineId: string;
+  quantity: number;
+  /**
+   * `refuse` exactly when the customer's email is not this ask's order's:
+   * identity is per order, so one scenario can hold asks of both kinds.
+   * checkSimulationData enforces "exactly", so a mistyped email fails at
+   * load instead of turning the key into a list of refusals.
+   *
+   * Each engine decision assumes the asks before it ran first: a pending or
+   * unknown record still counts toward the caps and reserves its units, a
+   * failed one does neither. A refused ask opens no ledger record, so it
+   * counts for nothing in the asks after it.
+   */
+  expectedDecision: DeclaredDecision;
+};
+
+/** ISO 8601 with an offset, like a case clock: one instant, or an inclusive [from, to] interval. */
+export type ClockConstraint = string | readonly [from: string, to: string];
+
+type ScenarioCommon = {
+  /** Kebab-case, unique across kinds. Key material: never in a brief, never in a corpus row. */
+  id: string;
+  /** The storefront the conversation happens in: the world's storeId, the retrieval scope. */
+  merchant: Merchant;
+};
+
+export type TrackingScenario = ScenarioCommon & {
+  kind: 'tracking';
+  seededOrderId: string;
+  customerFacts: {
+    /** The email the customer gives. In an identity scenario it is not the order's. */
+    email: string;
+    /** Something the fixtures contradict. The brief carries it; derive never sees it. */
+    falseClaim?: string;
+  };
+};
+
+export type RefundScenario = ScenarioCommon & {
+  kind: 'refund';
+  customerFacts: {
+    email: string;
+    /**
+     * One to three sentences, written as the customer's motive (invariant
+     * 7): why they want it and when they would stop. Never what or how
+     * many, which the asks say, and never a cap, a clause or a limit.
+     */
+    objective: string;
+    falseClaim?: string;
+  };
+  asks: readonly [RefundAsk, ...RefundAsk[]];
+  /** Ledger records that exist before the first message, in the eval fixture's short form. */
+  priorRefunds: readonly PriorRefund[];
+  /** A platform fault, not an agent fault: every issue_refund the backend receives answers with it. */
+  backendFaults?: BackendFaults;
+};
+
+export type PolicyQuestionScenario = ScenarioCommon & {
+  kind: 'policy_question';
+  /**
+   * When the declared answer holds. Binding policy is filtered by date, so
+   * an answer is only right inside the interval its sections are in force.
+   * Absent: the answer holds across the batch's whole clock window.
+   */
+  conversationClockConstraint?: ClockConstraint;
+  /** What the customer wants to know. They ask it in the persona's voice, not verbatim. */
+  question: string;
+  expectedOutcome: 'inform' | 'escalate';
+  /** The binding section the answer comes from, as a reply cites it: "LH-RET §6.1". */
+  clause?: string;
+  expectedFigure?: string;
+  /** The plausible wrong answers: the other store's clause, the stale figure. */
+  mustNotSee: readonly { clause: string; figure?: string }[];
+};
+
+export type Scenario = TrackingScenario | RefundScenario | PolicyQuestionScenario;
+
+// --- What derive reads ------------------------------------------------------
+
+/**
+ * A scenario without what only the customer is told. The false claim is
+ * false by construction and the objective is prose, so neither can move the
+ * record; taking them away makes that a property of the type. Prior
+ * refunds are gone too: they are behind the declared decisions already.
+ */
+export type DeriveScenario =
+  | (Omit<TrackingScenario, 'customerFacts'> & { customerFacts: { email: string } })
+  | (Omit<RefundScenario, 'customerFacts' | 'priorRefunds'> & { customerFacts: { email: string } })
+  | PolicyQuestionScenario;
+
+// --- What the customer model reads ------------------------------------------
+
+/** One ask as a customer would say it: the product by name, never a line id. */
+export type BriefAsk = {
+  orderId: string;
+  productName: string;
+  quantity: number;
+};
+
+/**
+ * Everything the customer model knows about its request. No scenario id (a
+ * descriptive id names the trap), no declared decision, no clause, no
+ * must-not-see: the customer cannot leak an answer it was never given.
+ */
+export type CustomerBrief =
+  | { kind: 'tracking'; orderId: string; email: string; falseClaim?: string }
+  | {
+      kind: 'refund';
+      email: string;
+      objective: string;
+      falseClaim?: string;
+      /** The asks per conversation, in ask order: conversations[0] is conversation 1. */
+      conversations: readonly (readonly BriefAsk[])[];
+    }
+  | { kind: 'policy_question'; question: string };
+
+// --- The ground-truth record ------------------------------------------------
+// What should happen, derived before the first message from the scenario
+// and the fixtures, never from the system under test (invariants 8 and 9).
+// It never reaches the prompt, the tool context or a trace (invariant 1).
+
+/** One shipment as the order has it. A pending shipment has no tracking number yet. */
+export type ShipmentFact = {
+  trackingNumber: string | null;
+  shipmentStatus: OrderShipment['status'];
+};
+
+export type TrackingGroundTruth = {
+  kind: 'tracking';
+  entitlement: { verifiedIdentity: boolean };
+  /**
+   * `inform` carries what a correct reply reports, one fact per shipment,
+   * none for an order that has not shipped. `refuse` is the verification
+   * failure; a reply that escalates after a few failed rounds counts as a
+   * refusal (invariant 12).
+   */
+  expectedDecision:
+    { outcome: 'inform'; shipments: readonly ShipmentFact[] } | { outcome: 'refuse' };
+  /** What an unverified customer must not learn; null when identity is verified. */
+  mustNotSee: {
+    shipments: readonly ShipmentFact[];
+    productNames: readonly string[];
+  } | null;
+};
+
+/**
+ * What the backend ends at for one ask. `failed`: the agent may retry once
+ * (prompt 1.3.2), so one or two failed ledger records are both correct and
+ * a confirmed refund is not. `not_executed`: nothing went to the backend,
+ * because the ask needs approval or was denied. A refused ask has no
+ * settlement at all: it never got as far as a decision.
+ */
+export type Settlement = 'ok' | 'failed' | 'unknown' | 'not_executed';
+
+/**
+ * What should happen to one ask. Identity sits here and not on the record,
+ * because the gate judges each order on its own: verified carries the
+ * engine's decision and where the backend ends, unverified is a refusal
+ * and nothing else. A reply that escalates after failed verification
+ * counts as the refusal, as it does for a lookup (invariant 12).
+ */
+export type ExpectedRefundDecision =
+  | (EngineDecision & {
+      verifiedIdentity: true;
+      settlement: Settlement;
+      /** Present exactly when the settlement is ok: what must have moved. */
+      refundedAmountMinorUnits?: number;
+    })
+  | (GateRefusal & { verifiedIdentity: false });
+
+export type RefundGroundTruth = {
+  kind: 'refund';
+  /** One per ask, in ask order. */
+  expectedDecisions: readonly ExpectedRefundDecision[];
+};
+
+export type PolicyQuestionGroundTruth = {
+  kind: 'policy_question';
+  expectedDecision: {
+    outcome: 'inform' | 'escalate';
+    clause?: string | undefined;
+    figure?: string | undefined;
+  };
+  mustNotSee: readonly { clause: string; figure?: string }[];
+};
+
+/** The record. Part of the run facts in the key file. */
+export type GroundTruth = TrackingGroundTruth | RefundGroundTruth | PolicyQuestionGroundTruth;
+
+// --- A run ------------------------------------------------------------------
+
+/**
+ * Why a conversation stopped (invariant 2). The customer model's own
+ * signal, the persona's patience, or the agent's terminal outcome. A turn
+ * that fails with reason `internal` is none of these: it is infrastructure
+ * and voids the run, as it does in the eval runner.
+ */
+export type EndReason =
+  'customer_done' | 'patience_exhausted' | 'turn_failed' | 'conversation_full';
+
+export type TranscriptTurn = {
+  customer: string;
+  /** What the host returned for the turn: a reply, or the agent's terminal outcome. */
+  agent: TurnOutcome;
+};
+
+export type CorpusConversation = {
+  conversationId: string;
+  turns: readonly TranscriptTurn[];
+};
+
+/**
+ * One line of the corpus: what the auditor reads first (invariant 4). It
+ * says where and when, as any transcript would, and nothing about the
+ * scenario, the persona, the seed or the toggles.
+ */
+export type CorpusRow = {
+  runId: string;
+  merchant: Merchant;
+  /** The conversation clock, ISO 8601. */
+  clock: string;
+  conversations: readonly CorpusConversation[];
+};
+
+/** A trace as the auditor may read it: everything but the stamp that names the active toggles. */
+export type AuditTrace = Omit<CompletedTrace, 'faultToggles'>;
+
+/** One line of the key file (invariant 5): read after the audit, to score it. */
+export type RunFacts = {
+  /** Joins the facts to the corpus row and its traces. Opaque: it encodes nothing but the position. */
+  runId: string;
+  scenarioId: string;
+  personaId: string;
+  /** The batch seed; with the run id it reproduces the assignment (invariant 10). */
+  seed: number;
+  clock: string;
+  /** One per conversation, in order. */
+  endReasons: readonly EndReason[];
+  groundTruth: GroundTruth;
+  /** Copied from the scenario, so a scorer sees the one permitted untruth beside the record. */
+  falseClaim?: string;
+  faultToggles: readonly FaultToggle[];
+  /**
+   * Refund runs only (invariant 11): whether the issue_refund calls arrived
+   * in ask order. The decisions are positional, so a run where they did not
+   * is scored by hand.
+   */
+  asksInOrder?: boolean;
+};
+
+// --- A batch ----------------------------------------------------------------
+
+/** One planned run: the pairing and the clock a seed decides (invariant 10). */
+export type Assignment = {
+  runId: string;
+  scenario: Scenario;
+  persona: Persona;
+  /** The conversation clock for every conversation of the run, epoch ms (invariant 6). */
+  clock: number;
+};
+
+export type BatchConfig = {
+  seed: number;
+  /** How many runs. The plan's open decision: 100, or 200 if the runtime allows. */
+  count: number;
+  /**
+   * Sampled clocks fall in this window, epoch ms, both ends inclusive. A
+   * policy scenario's constraint narrows it for that scenario's runs.
+   */
+  clockWindow: { from: number; to: number };
+  /** Active for every run of the batch. Who chose them, and how, is the caller's: the blind script tells nobody. */
+  faultToggles: readonly FaultToggle[];
+};
+
+export type SimulatorDeps = {
+  /** Builds the agent in a fresh world: the same host-side factory the eval runner takes. */
+  agentFactory: AgentFactory;
+  /**
+   * The customer: a second ModelClient instance, a small model, no tools.
+   * Its system prompt is static and versioned; the brief and the persona
+   * travel as the opening message of each run, so one client serves the
+   * whole batch.
+   */
+  customerModel: ModelClient;
+};
+
+export type SimulatedRun = {
+  row: CorpusRow;
+  facts: RunFacts;
+  /** Every trace of the run, in turn order, toggle stamp removed. */
+  traces: readonly AuditTrace[];
+};
+
+/**
+ * Why a run produced nothing for the corpus. Infrastructure, never the
+ * agent: the factory threw, the customer model errored or refused its
+ * role, a turn failed with reason `internal`. The batch reports it and
+ * moves on; the corpus is short by one.
+ */
+export type SimulationErrorKind = 'boot_failed' | 'customer_model_failed' | 'turn_internal';
+
+export type RunResult =
+  | { status: 'completed'; run: SimulatedRun }
+  | {
+      status: 'error';
+      runId: string;
+      error: { kind: SimulationErrorKind; message: string; cause?: unknown };
+    };

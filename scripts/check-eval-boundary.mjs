@@ -25,8 +25,12 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Packages that must not know Langfuse exists, at all. */
-const SEALED_PACKAGES = ['packages/evals'];
+/**
+ * Packages that must not know Langfuse exists, at all. The simulator is
+ * sealed for the same reason the evals are: it runs the agent in process
+ * and reads the in-process traces, so a corpus never depends on ingestion.
+ */
+const SEALED_PACKAGES = ['packages/evals', 'packages/simulator'];
 
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs']);
 const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', '.turbo', 'coverage']);

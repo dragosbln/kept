@@ -171,7 +171,13 @@ importers:
       '@kept-hq/core':
         specifier: workspace:*
         version: link:../core
+      '@kept-hq/evals':
+        specifier: workspace:*
+        version: link:../evals
     devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.13.3
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
