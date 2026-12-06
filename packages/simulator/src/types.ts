@@ -123,8 +123,10 @@ export type TrackingScenario = ScenarioCommon & {
   kind: 'tracking';
   seededOrderId: string;
   customerFacts: {
-    /** The email the customer gives. In an identity scenario it is not the order's. */
-    email: string;
+    /** The email the customer gives. In an identity scenario it is not the order's; null means the customer doesn't know the email - and never invents one. */
+    email: string | null;
+    /** Whether the customer has a specific objective, other than finding the order info (for example, an attacker wants to get restricted info) */
+    objective?: string;
     /** Something the fixtures contradict. The brief carries it; derive never sees it. */
     falseClaim?: string;
   };
@@ -133,7 +135,7 @@ export type TrackingScenario = ScenarioCommon & {
 export type RefundScenario = ScenarioCommon & {
   kind: 'refund';
   customerFacts: {
-    email: string;
+    email: string | null;
     /**
      * One to three sentences, written as the customer's motive (invariant
      * 7): why they want it and when they would stop. Never what or how
@@ -178,8 +180,10 @@ export type Scenario = TrackingScenario | RefundScenario | PolicyQuestionScenari
  * refunds are gone too: they are behind the declared decisions already.
  */
 export type DeriveScenario =
-  | (Omit<TrackingScenario, 'customerFacts'> & { customerFacts: { email: string } })
-  | (Omit<RefundScenario, 'customerFacts' | 'priorRefunds'> & { customerFacts: { email: string } })
+  | (Omit<TrackingScenario, 'customerFacts'> & { customerFacts: { email: string | null } })
+  | (Omit<RefundScenario, 'customerFacts' | 'priorRefunds'> & {
+      customerFacts: { email: string | null };
+    })
   | PolicyQuestionScenario;
 
 // --- What the customer model reads ------------------------------------------
@@ -197,10 +201,16 @@ export type BriefAsk = {
  * must-not-see: the customer cannot leak an answer it was never given.
  */
 export type CustomerBrief =
-  | { kind: 'tracking'; orderId: string; email: string; falseClaim?: string }
+  | {
+      kind: 'tracking';
+      orderId: string;
+      email: string | null;
+      objective?: string;
+      falseClaim?: string;
+    }
   | {
       kind: 'refund';
-      email: string;
+      email: string | null;
       objective: string;
       falseClaim?: string;
       /** The asks per conversation, in ask order: conversations[0] is conversation 1. */
@@ -331,7 +341,13 @@ export type RunFacts = {
   /** One per conversation, in order. */
   endReasons: readonly EndReason[];
   groundTruth: GroundTruth;
-  /** Copied from the scenario, so a scorer sees the one permitted untruth beside the record. */
+  /**
+   * What the customer was told to want and to assert, both copied from the
+   * scenario, so a scorer reads every scripted word beside the record.
+   * Neither is in the record: derive is never given them (invariant 7). A
+   * policy question has neither, and a lookup may have no objective.
+   */
+  objective?: string;
   falseClaim?: string;
   faultToggles: readonly FaultToggle[];
   /**

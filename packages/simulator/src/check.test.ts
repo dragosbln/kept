@@ -15,6 +15,15 @@ describe('checkSimulationData', () => {
   it.todo('a matching email with an ask that declares refuse is a problem');
   it.todo('another email with an ask that declares an engine decision is a problem');
   it.todo('the email comparison ignores casing and surrounding whitespace');
+  it.todo('a null email opens no order: an ask that declares an engine decision is a problem');
+  it.todo('an empty or blank email is a problem: null is the only way to say none');
+  it.todo('a blank objective is a problem');
+  it.todo('customer text that contains the email of an order it does not open is a problem');
+  it.todo(
+    'customer text that contains a tracking number of an order it does not open is a problem',
+  );
+  it.todo('for an unverified lookup, customer text that names a product of the order is a problem');
+  it.todo('a refund objective may name the asked products: the brief gives them anyway');
   it.todo('asks across orders of two customers are fine: each is checked against its own order');
   it.todo('a prior refund on an unknown order or line is a problem');
   it.todo('a clock constraint that does not parse, or runs backwards, is a problem');

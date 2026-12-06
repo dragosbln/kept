@@ -18,6 +18,7 @@ describe('refund scenarios agree with the unfaulted engine', () => {
     'the backend fault is replayed: a failed settlement frees the cap, an unknown one keeps it',
   );
   it.todo('an ask declared refuse fails at the identity gate and opens no ledger record');
+  it.todo('a null email verifies nothing: every ask of the scenario fails at the gate');
   it.todo('a refused ask between two others leaves the cap arithmetic of the later one unchanged');
   it.todo('a disagreement names the scenario, the ask, the declared decision and the engine one');
 });

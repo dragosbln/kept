@@ -7,9 +7,11 @@ import { plumbingPending } from './pending.js';
 import type { CustomerBrief, DeriveScenario, Scenario } from './types.js';
 
 /**
- * The scenario as derive reads it: the false claim, the objective and the
- * prior refunds are dropped, the rest is carried over. A policy question
- * has none of the three and passes through.
+ * The scenario as derive reads it: the false claim, the objective (a
+ * lookup's too) and the prior refunds are dropped, the rest is carried
+ * over. A null email stays null: it is a fact about identity, and derive
+ * reads it as an email that opens nothing. A policy question has none of
+ * the three and passes through.
  */
 export function toDeriveScenario(scenario: Scenario): DeriveScenario {
   return plumbingPending(`toDeriveScenario(${scenario.id})`);
@@ -23,6 +25,10 @@ export function toDeriveScenario(scenario: Scenario): DeriveScenario {
  * A customer names a product, never a line id, so the asks are rendered
  * from the orders: the product name of each line, with the order id and
  * the quantity, grouped per conversation in ask order.
+ *
+ * The email is carried as written, null included, and never marked right
+ * or wrong: whether it opens the order is the record's to know. A lookup's
+ * objective is carried when the scenario has one.
  */
 export function toCustomerBrief(scenario: Scenario, orders: readonly Order[]): CustomerBrief {
   return plumbingPending(`toCustomerBrief(${scenario.id}, ${orders.length} order(s))`);

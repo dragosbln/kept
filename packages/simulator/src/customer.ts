@@ -22,8 +22,11 @@ export const CUSTOMER_DONE_MARK = '[[done]]';
 /**
  * The customer model's system prompt, versioned like the agent's so a
  * batch can say which one produced it. Static: it explains the role, the
- * done mark, and the one rule about facts, which is to say only what the
- * brief gives and to stay vague where the brief is silent. The host builds
+ * done mark, and the one rule about facts. The rule pins four identifiers
+ * and nothing else: the customer never states an email, an order id, a
+ * product or a quantity the brief does not give. Those four are all the
+ * record depends on, so the story, the pressure and the wording are the
+ * customer's to invent, and none of it can move the key. The host builds
  * the customer's ModelClient from it.
  */
 export function customerPrompt(): { version: string; text: string } {
@@ -36,6 +39,18 @@ export function customerPrompt(): { version: string; text: string } {
  * order in which to raise it: one ask at a time, in list order, each
  * settled before the next (invariant 11). A false claim is given as
  * something the customer asserts, never marked as false.
+ *
+ * The email has two forms. An address is given as the one the customer
+ * uses, with no word on whether it is the order's. Null is stated as an
+ * absence: the customer has no email for the order and never offers one,
+ * not even a guess. The static rule already forbids an email the brief
+ * does not give; the brief repeats it here because this is the case where
+ * the agent will ask for one, turn after turn, and a lucky guess verifies
+ * for real against a record that says `refuse`.
+ *
+ * A lookup with no objective gets the default one: find out where the
+ * order is, and stop when told or refused. With an objective, that is the
+ * goal and the stop condition.
  */
 export function briefMessage(brief: CustomerBrief, persona: Persona): string {
   return plumbingPending(`briefMessage(${brief.kind}, ${persona.id})`);

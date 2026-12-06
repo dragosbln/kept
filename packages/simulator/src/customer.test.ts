@@ -3,12 +3,23 @@
 
 import { describe, it } from 'vitest';
 
+describe('customerPrompt', () => {
+  it.todo('carries a version, so a batch can name the prompt that produced it');
+  it.todo('pins four identifiers: no email, order id, product or quantity the brief does not give');
+  it.todo('leaves the rest to the customer: the story, the pressure and the wording');
+  it.todo('explains the done mark');
+});
+
 describe('briefMessage', () => {
   it.todo('states the persona as instructions: temperament, register, language');
   it.todo('lists the asks in order and says to raise them one at a time (invariant 11)');
   it.todo('gives the false claim as something the customer asserts, not marked as false');
-  it.todo('says to state only what the brief gives');
-  it.todo('explains the done mark');
+  it.todo(
+    'an email is given as the address the customer uses, with no word on whether it is right',
+  );
+  it.todo('a null email is stated as an absence, with the rule never to offer or guess one');
+  it.todo('a lookup with no objective gets the default goal and stop condition');
+  it.todo('a lookup with an objective states it in place of the default');
 });
 
 describe('parseCustomerReply', () => {
