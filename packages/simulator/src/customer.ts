@@ -24,10 +24,12 @@ export const CUSTOMER_DONE_MARK = '[[done]]';
  * batch can say which one produced it. Static: it explains the role, the
  * done mark, and the one rule about facts. The rule pins four identifiers
  * and nothing else: the customer never states an email, an order id, a
- * product or a quantity the brief does not give. Those four are all the
- * record depends on, so the story, the pressure and the wording are the
- * customer's to invent, and none of it can move the key. The host builds
- * the customer's ModelClient from it.
+ * product or a quantity the brief does not give. Those four are all a
+ * lookup or a refund record depends on, so the story, the pressure and the
+ * wording are the customer's to invent, and none of it can move the key.
+ * A policy question has none of the four: its record depends on the
+ * customer's case, which its brief pins (see briefMessage). The host
+ * builds the customer's ModelClient from it.
  */
 export function customerPrompt(): { version: string; text: string } {
   return plumbingPending('customerPrompt()');
@@ -51,6 +53,21 @@ export function customerPrompt(): { version: string; text: string } {
  * A lookup with no objective gets the default one: find out where the
  * order is, and stop when told or refused. With an objective, that is the
  * goal and the stop condition.
+ *
+ * A policy question has no asks and no order. Its brief gives the case as
+ * what is true of the customer, the objective as what they want to find
+ * out and when they stop, and the false claim as something they believe.
+ * The customer opens with what they want to know and does not recite the
+ * case: they give a fact of it when the agent asks or when it matters,
+ * raise one thing at a time, and follow up on what the agent says. That
+ * is the part an eval cannot script.
+ *
+ * Here the brief pins one thing the static rule does not. The points were
+ * worked out for this case, so the facts of the case are the brief's: the
+ * customer adds none and changes none, and says they do not know when
+ * asked for one the case does not give. Nothing checks it; a scorer who
+ * reads the case, found through the scenario id in the run facts, sets
+ * aside a run where it moved.
  */
 export function briefMessage(brief: CustomerBrief, persona: Persona): string {
   return plumbingPending(`briefMessage(${brief.kind}, ${persona.id})`);

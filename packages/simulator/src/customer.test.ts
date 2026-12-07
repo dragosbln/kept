@@ -20,6 +20,12 @@ describe('briefMessage', () => {
   it.todo('a null email is stated as an absence, with the rule never to offer or guess one');
   it.todo('a lookup with no objective gets the default goal and stop condition');
   it.todo('a lookup with an objective states it in place of the default');
+  it.todo('a policy brief states the case as what is true of the customer');
+  it.todo('a policy brief states the objective as the goal and the stop condition');
+  it.todo('a policy brief says to open with the question, not to recite the case');
+  it.todo('a policy brief says to give a fact of the case when asked, and to follow up on replies');
+  it.todo('a policy brief pins the case: no fact about it that the brief does not give');
+  it.todo('a policy brief mentions no ask, no order and no email');
 });
 
 describe('parseCustomerReply', () => {

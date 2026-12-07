@@ -35,7 +35,8 @@ describe('simulateRun', () => {
   it.todo('the traces carry no toggle stamp');
   it.todo('the run facts carry everything invariant 5 lists, with one end reason per conversation');
   it.todo('the run facts copy the objective and the false claim from the scenario, as written');
-  it.todo('a policy question run has neither, and a lookup without an objective has none');
+  it.todo('a policy question run copies its objective, and its false claim when it has one');
+  it.todo('a lookup without an objective has none in the run facts');
   it.todo('the corpus row and the traces carry neither the objective nor the false claim');
   it.todo('a refund run records whether the asks kept their order');
   it.todo('a factory throw is an error of kind boot_failed');

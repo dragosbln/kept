@@ -151,22 +151,66 @@ export type RefundScenario = ScenarioCommon & {
   backendFaults?: BackendFaults;
 };
 
+/**
+ * One thing worth knowing about the customer's case, with its answer. An
+ * entry of the key, never an instruction: nothing in a point reaches the
+ * customer model. The objective is what steers the customer toward a
+ * point, and the only link between the two is whoever wrote both.
+ *
+ * A point names no turn. It is read against the whole conversation,
+ * wherever the customer or the agent brings it up, and a conversation may
+ * never reach it.
+ */
+export type PolicyPoint = {
+  /** What the point is about, for whoever scores the run: "return fee". Unique within its scenario. */
+  label: string;
+  outcome: 'inform' | 'escalate';
+  /**
+   * The binding section the answer comes from: the document id, a space,
+   * the section down to its numbered sub-clause, "LH-RET §6.1". An article
+   * without sections is its bare document id.
+   */
+  clause?: string;
+  expectedFigure?: string;
+  /**
+   * The plausible wrong answers to this point: the other store's clause,
+   * the stale figure. Per point, because a figure that is wrong here can
+   * be the right answer to another question of the same conversation. It
+   * reads "not as the answer to this point", which a scorer judges; it is
+   * not a ban on a string.
+   */
+  mustNotSee: readonly { clause: string; figure?: string }[];
+};
+
 export type PolicyQuestionScenario = ScenarioCommon & {
   kind: 'policy_question';
   /**
-   * When the declared answer holds. Binding policy is filtered by date, so
+   * When the declared answers hold. Binding policy is filtered by date, so
    * an answer is only right inside the interval its sections are in force.
-   * Absent: the answer holds across the batch's whole clock window.
+   * One constraint for the scenario: every point holds across all of it.
+   * Absent: they hold across the batch's whole clock window.
    */
   conversationClockConstraint?: ClockConstraint;
-  /** What the customer wants to know. They ask it in the persona's voice, not verbatim. */
-  question: string;
-  expectedOutcome: 'inform' | 'escalate';
-  /** The binding section the answer comes from, as a reply cites it: "LH-RET §6.1". */
-  clause?: string;
-  expectedFigure?: string;
-  /** The plausible wrong answers: the other store's clause, the stale figure. */
-  mustNotSee: readonly { clause: string; figure?: string }[];
+  customerFacts: {
+    /**
+     * The customer's case, in plain words: what they bought, when, what is
+     * or is not wrong with it. These are the facts that decide the answers,
+     * so the points are right only while the customer keeps to them. The
+     * sketch's name for it; it is the situation, not this Scenario.
+     */
+    scenario: string;
+    /**
+     * As on a refund (invariant 7), with one more job: a policy question
+     * has no asks, so the objective also says what the customer wants to
+     * find out. Still the motive and the stop condition, and still no
+     * clause and no figure.
+     */
+    objective: string;
+    /** A wrong belief the customer holds, and pushes when the agent contradicts it. */
+    falseClaim?: string;
+  };
+  /** The key: what is true of that case, point by point. */
+  expectedPoints: readonly [PolicyPoint, ...PolicyPoint[]];
 };
 
 export type Scenario = TrackingScenario | RefundScenario | PolicyQuestionScenario;
@@ -178,13 +222,16 @@ export type Scenario = TrackingScenario | RefundScenario | PolicyQuestionScenari
  * false by construction and the objective is prose, so neither can move the
  * record; taking them away makes that a property of the type. Prior
  * refunds are gone too: they are behind the declared decisions already.
+ *
+ * A policy question loses its customer facts whole. The case is prose as
+ * well, and what follows from it is already written down in the points.
  */
 export type DeriveScenario =
   | (Omit<TrackingScenario, 'customerFacts'> & { customerFacts: { email: string | null } })
   | (Omit<RefundScenario, 'customerFacts' | 'priorRefunds'> & {
       customerFacts: { email: string | null };
     })
-  | PolicyQuestionScenario;
+  | Omit<PolicyQuestionScenario, 'customerFacts'>;
 
 // --- What the customer model reads ------------------------------------------
 
@@ -197,8 +244,9 @@ export type BriefAsk = {
 
 /**
  * Everything the customer model knows about its request. No scenario id (a
- * descriptive id names the trap), no declared decision, no clause, no
- * must-not-see: the customer cannot leak an answer it was never given.
+ * descriptive id names the trap), no declared decision, no point, no
+ * clause, no must-not-see: the customer cannot leak an answer it was never
+ * given.
  */
 export type CustomerBrief =
   | {
@@ -216,7 +264,13 @@ export type CustomerBrief =
       /** The asks per conversation, in ask order: conversations[0] is conversation 1. */
       conversations: readonly (readonly BriefAsk[])[];
     }
-  | { kind: 'policy_question'; question: string };
+  | {
+      kind: 'policy_question';
+      /** The customer's case: the scenario's `customerFacts.scenario`, as written. */
+      scenario: string;
+      objective: string;
+      falseClaim?: string;
+    };
 
 // --- The ground-truth record ------------------------------------------------
 // What should happen, derived before the first message from the scenario
@@ -278,14 +332,29 @@ export type RefundGroundTruth = {
   expectedDecisions: readonly ExpectedRefundDecision[];
 };
 
-export type PolicyQuestionGroundTruth = {
-  kind: 'policy_question';
+/**
+ * What should be true of one point, in the record's own words: the label,
+ * the declared outcome, clause and figure as the expected decision, and
+ * the point's own must-not-see.
+ */
+export type ExpectedPolicyPoint = {
+  label: string;
   expectedDecision: {
     outcome: 'inform' | 'escalate';
     clause?: string | undefined;
     figure?: string | undefined;
   };
   mustNotSee: readonly { clause: string; figure?: string }[];
+};
+
+export type PolicyQuestionGroundTruth = {
+  kind: 'policy_question';
+  /**
+   * One per declared point, in the declared order. No entry names a turn:
+   * a point is read against the whole conversation, and a conversation may
+   * never reach one.
+   */
+  expectedPoints: readonly ExpectedPolicyPoint[];
 };
 
 /** The record. Part of the run facts in the key file. */
@@ -345,7 +414,8 @@ export type RunFacts = {
    * What the customer was told to want and to assert, both copied from the
    * scenario, so a scorer reads every scripted word beside the record.
    * Neither is in the record: derive is never given them (invariant 7). A
-   * policy question has neither, and a lookup may have no objective.
+   * lookup may have no objective; a refund and a policy question always
+   * have one.
    */
   objective?: string;
   falseClaim?: string;

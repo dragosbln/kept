@@ -46,7 +46,16 @@ export type DataProblem = {
  *
  * Policy question:
  * - a clock constraint parses, and an interval runs forward;
- * - an `inform` answer names its clause.
+ * - the case, which is `customerFacts.scenario`, and the objective are
+ *   not blank, and neither is a false claim that is present;
+ * - a point's label is not blank, and no two points of a scenario share
+ *   one: a scorer names a point by its label;
+ * - an `inform` point names its clause;
+ * - the case and the objective contain no clause of the scenario's points,
+ *   an answer's or a must-not-see's, and no expected figure. Either would
+ *   hand the customer the answer it is there to ask for. The false claim
+ *   is held to the same rule except for must-not-see figures, which it may
+ *   state: the wrong answer is exactly what a wrong belief asserts.
  *
  * Personas:
  * - the id is unique, and patience is a positive integer.

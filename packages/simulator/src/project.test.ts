@@ -8,7 +8,8 @@ describe('toDeriveScenario', () => {
   it.todo('drops a lookup objective too');
   it.todo('a null email stays null');
   it.todo('keeps the email, the asks with their declared decisions, and the backend fault');
-  it.todo('a policy question passes through unchanged');
+  it.todo('a policy question keeps its points and its clock constraint, as written');
+  it.todo('a policy question loses its customer facts whole: case, objective and false claim');
 });
 
 describe('toCustomerBrief (invariant 1)', () => {
@@ -22,4 +23,9 @@ describe('toCustomerBrief (invariant 1)', () => {
   it.todo('a null email stays null: never an empty string, never left out');
   it.todo('the email is never marked as matching or not matching the order');
   it.todo('serialized, a refund brief contains none of the scenario answer fields');
+  it.todo('a policy brief is the case, the objective and the false claim, as written');
+  it.todo('a policy brief without a false claim has no false claim key');
+  it.todo('a policy brief carries nothing of a point: no label, outcome, clause or figure');
+  it.todo('serialized, a policy brief contains no label, clause or figure of its scenario');
+  it.todo('a policy brief is built without reading the orders');
 });
