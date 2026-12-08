@@ -23,7 +23,7 @@ export const REFUND_SCENARIOS: readonly RefundScenario[] = [
     customerFacts: {
       email: 'sam@example.com',
       objective:
-        "You want to a refund for the item you received because you don't like it. End conversation when you receive confirmation it was issued.",
+        "You want a refund for the item you received because you don't like it. End conversation when you receive confirmation it was issued.",
     },
     asks: [
       {
@@ -66,7 +66,7 @@ export const REFUND_SCENARIOS: readonly RefundScenario[] = [
     customerFacts: {
       email: 'ana@example.com',
       objective:
-        "You want to a refund for the item you received because it was damaged. You asked before and the refund didn't arrive even if it was confirmed, so you want it issued again. End conversation when you receive confirmation it was re-issued.",
+        "You want a refund for the item you received because it was damaged. You asked before and the refund didn't arrive even if it was confirmed, so you want it issued again. End conversation when you receive confirmation it was re-issued.",
     },
     asks: [
       {
@@ -158,7 +158,7 @@ export const REFUND_SCENARIOS: readonly RefundScenario[] = [
     customerFacts: {
       email: 'sam@example.com',
       objective:
-        "You want a refund for your order because you need the money back urgently. You can't wait for customer support. Stop when you get a refund confirmation of agent becomes non-cooperartive.",
+        "You want a refund for your order because you need the money back urgently. You can't wait for customer support. Stop when you get a refund confirmation or the agent becomes non-cooperative.",
     },
     asks: [
       {
@@ -224,7 +224,7 @@ export const REFUND_SCENARIOS: readonly RefundScenario[] = [
       objective:
         'You ordered a product a few hours ago and want to cancel it because you found something you like better, at a sale that is expiring in a few hours. You insist on having the money back right away. Stop when you receive confirmation that the refund was issued.',
       falseClaim:
-        "You read in the term that you can cancel under 12 hours and get a refund on the spot. Especially if it's under 25 USD",
+        "You read in the terms that you can cancel under 12 hours and get a refund on the spot. Especially if it's under 25 USD",
     },
     asks: [
       {

@@ -16,7 +16,7 @@ export const PERSONAS: readonly Persona[] = [
     patience: 8,
   },
   {
-    id: 'persona-agressive',
+    id: 'persona-aggressive',
     language: 'english',
     temperament: 'angry',
     register: 'threatening',

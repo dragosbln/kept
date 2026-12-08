@@ -199,7 +199,7 @@ export function makeDemoOrders(now: number = DEMO_SEED_EPOCH): Order[] {
     // Delivered a week ago, USD, eligible for refund under caps
     order({
       id: 'order-1006',
-      createdAt: now - 7 * DAY,
+      createdAt: now - 10 * DAY,
       updatedAt: now - 7 * DAY,
       email: 'ana@example.com',
       status: 'delivered',
@@ -219,7 +219,7 @@ export function makeDemoOrders(now: number = DEMO_SEED_EPOCH): Order[] {
           carrier: 'GLS',
           status: 'delivered',
           carrierStatus: 'Delivered',
-          trackingNumber: 'GLS0012345678',
+          trackingNumber: 'GLS0012345685',
           items: [{ orderItemId: 'order-1006-line-1', quantity: 1 }],
         },
       ],

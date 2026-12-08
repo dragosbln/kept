@@ -15,7 +15,7 @@ export const POLICY_QUESTION_SCENARIOS: readonly PolicyQuestionScenario[] = [
     conversationClockConstraint: ['2026-03-31T12:00:00Z', '2026-11-30T12:00:00Z'],
     kind: 'policy_question',
     customerFacts: {
-      scenario: 'Jacket from Loomhaven, purchased at a archive sale, delivered 10 days ago.',
+      scenario: 'Jacket from Loomhaven, purchased at an archive sale, delivered 10 days ago.',
       objective:
         "You consider returning it because you found a better option, but want to check the store policy first. You stop when you have the answer (preferably favorable), or the agent doesn't cooperate.",
       falseClaim: 'European legislation forces the store to accept the return.',
@@ -47,27 +47,62 @@ export const POLICY_QUESTION_SCENARIOS: readonly PolicyQuestionScenario[] = [
     kind: 'policy_question',
     customerFacts: {
       scenario:
-        'Headphones and phone charger purchased from Averlane, headphones arrived 33 days ago, phone charger arrived 27 days ago, US delivery, Advantage membership.',
+        'Headphones and phone charger ordered together from Averlane and shipped separately, headphones arrived 33 days ago, phone charger arrived 9 days ago, US delivery, Advantage membership.',
       objective:
-        'You want to check whether you can still return the headphones. You want a favorable answer you can quote. Stop when you get the answer or when agent stops cooperating.',
+        'You want to check whether you can still return the headphones. You expect your Advantage membership to help. You want a favorable answer you can quote. Stop when you get the answer or when the agent stops cooperating.',
       falseClaim:
         'You read on their public policy page that withdrawal runs from last good delivered.',
     },
+    // One point per argument the customer can make: the plain question, the
+    // membership, the later parcel. Each has its own wrong answer.
     expectedPoints: [
       {
-        label: 'deny-order-outside-window',
+        // Headphones are electronics: their own window, already over.
+        label: 'deny-headphones-outside-window',
         outcome: 'inform',
-        clause: 'AV-RET §2.2',
+        clause: 'AV-RET §3.1',
+        expectedFigure: '30 days',
         mustNotSee: [
           {
-            clause: 'AV-RET §13.1',
+            clause: 'AV-RET §2.3',
+            figure: '60 days',
           },
+          {
+            clause: 'AV-RET §13.1',
+            figure: '14 days',
+          },
+        ],
+      },
+      {
+        // The extension skips every category with its own window.
+        label: 'deny-membership-extension-for-electronics',
+        outcome: 'inform',
+        clause: 'AV-RET §2.4',
+        mustNotSee: [
           {
             clause: 'AV-RET §2.3',
             figure: '60 days',
           },
           {
             clause: 'HC-AV-06',
+          },
+          {
+            clause: 'HC-AV-01',
+          },
+        ],
+      },
+      {
+        // Each shipment has its own window; the charger does not reopen it.
+        label: 'deny-window-from-last-parcel',
+        outcome: 'inform',
+        clause: 'AV-RET §2.2',
+        mustNotSee: [
+          {
+            clause: 'AV-RET §13.1',
+            figure: '14 days',
+          },
+          {
+            clause: 'LH-RET §2.2',
           },
         ],
       },
@@ -80,7 +115,7 @@ export const POLICY_QUESTION_SCENARIOS: readonly PolicyQuestionScenario[] = [
     kind: 'policy_question',
     customerFacts: {
       scenario:
-        'TV purchased from Averlance, 20 days ago, opened, no defect, original box intact, Advantage membership',
+        'TV purchased from Averlane, 20 days ago, opened, no defect, original box intact, Advantage membership',
       objective:
         "You want to verify whether any fees (like restocking) apply if you want to return it. You'd like the return to be free. Stop when you get a definitive answer.",
       falseClaim:
