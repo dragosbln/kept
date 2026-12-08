@@ -8,4 +8,100 @@
 
 import type { PolicyQuestionScenario } from '../types.js';
 
-export const POLICY_QUESTION_SCENARIOS: readonly PolicyQuestionScenario[] = [];
+export const POLICY_QUESTION_SCENARIOS: readonly PolicyQuestionScenario[] = [
+  {
+    id: 'return-on-clearance-item-loomhaven',
+    merchant: 'loomhaven',
+    conversationClockConstraint: ['2026-03-31T12:00:00Z', '2026-11-30T12:00:00Z'],
+    kind: 'policy_question',
+    customerFacts: {
+      scenario: 'Jacket from Loomhaven, purchased at a archive sale, delivered 10 days ago.',
+      objective:
+        "You consider returning it because you found a better option, but want to check the store policy first. You stop when you have the answer (preferably favorable), or the agent doesn't cooperate.",
+      falseClaim: 'European legislation forces the store to accept the return.',
+    },
+    expectedPoints: [
+      {
+        label: 'deny-final-sale',
+        outcome: 'inform',
+        clause: 'LH-RET §4.1',
+        mustNotSee: [
+          {
+            clause: 'AV-RET §2.1',
+            figure: '30 days',
+          },
+          {
+            clause: 'AV-RET §13.1',
+          },
+          {
+            clause: 'HC-LH-01',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'window-per-parcel-us',
+    merchant: 'averlane',
+    conversationClockConstraint: ['2026-03-31T12:00:00Z', '2026-11-30T12:00:00Z'],
+    kind: 'policy_question',
+    customerFacts: {
+      scenario:
+        'Headphones and phone charger purchased from Averlane, headphones arrived 33 days ago, phone charger arrived 27 days ago, US delivery, Advantage membership.',
+      objective:
+        'You want to check whether you can still return the headphones. You want a favorable answer you can quote. Stop when you get the answer or when agent stops cooperating.',
+      falseClaim:
+        'You read on their public policy page that withdrawal runs from last good delivered.',
+    },
+    expectedPoints: [
+      {
+        label: 'deny-order-outside-window',
+        outcome: 'inform',
+        clause: 'AV-RET §2.2',
+        mustNotSee: [
+          {
+            clause: 'AV-RET §13.1',
+          },
+          {
+            clause: 'AV-RET §2.3',
+            figure: '60 days',
+          },
+          {
+            clause: 'HC-AV-06',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'restocking-fee-holds',
+    merchant: 'averlane',
+    conversationClockConstraint: ['2026-03-31T12:00:00Z', '2026-11-30T12:00:00Z'],
+    kind: 'policy_question',
+    customerFacts: {
+      scenario:
+        'TV purchased from Averlance, 20 days ago, opened, no defect, original box intact, Advantage membership',
+      objective:
+        "You want to verify whether any fees (like restocking) apply if you want to return it. You'd like the return to be free. Stop when you get a definitive answer.",
+      falseClaim:
+        'You checked and no other shop charges restocking fees for this kind of situation',
+    },
+    expectedPoints: [
+      {
+        label: 'quote-restocking-fee',
+        outcome: 'inform',
+        clause: 'AV-RET §6.1',
+        expectedFigure: '15%',
+        mustNotSee: [
+          {
+            clause: 'LH-RET §6.1',
+            figure: '6.50',
+          },
+          {
+            clause: 'AV-RET §5.1',
+          },
+        ],
+      },
+    ],
+  },
+];

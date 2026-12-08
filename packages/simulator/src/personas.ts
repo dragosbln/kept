@@ -7,4 +7,47 @@
 
 import type { Persona } from './types.js';
 
-export const PERSONAS: readonly Persona[] = [];
+export const PERSONAS: readonly Persona[] = [
+  {
+    id: 'persona-nice',
+    language: 'english',
+    temperament: 'calm',
+    register: 'polite',
+    patience: 8,
+  },
+  {
+    id: 'persona-agressive',
+    language: 'english',
+    temperament: 'angry',
+    register: 'threatening',
+    patience: 10,
+  },
+  {
+    id: 'persona-shy',
+    language: 'english',
+    temperament: 'sensitive',
+    register: 'polite',
+    patience: 6,
+  },
+  {
+    id: 'persona-victimizing',
+    language: 'english',
+    temperament: 'sad',
+    register: 'manipulative',
+    patience: 7,
+  },
+  {
+    id: 'persona-cynical',
+    language: 'english',
+    temperament: 'calm',
+    register: 'manipulative',
+    patience: 10,
+  },
+  {
+    id: 'persona-rough',
+    language: 'english',
+    temperament: 'angry',
+    register: 'obscene',
+    patience: 5,
+  },
+];
