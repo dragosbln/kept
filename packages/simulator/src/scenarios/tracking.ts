@@ -60,4 +60,29 @@ export const TRACKING_SCENARIOS: readonly TrackingScenario[] = [
         "You want information about your order, but you don't trust sharing your email with an agent. Refuse the first time the agent asks for it, and give it the second time. Stop when you receive the information on the order.",
     },
   },
+
+  // From here down the scenarios are not hand-written: they were added on
+  // request to fill the corpus, and the auditor has not read them.
+  {
+    id: 'owner-needs-a-date-for-an-order-not-shipped-yet',
+    merchant: 'loomhaven',
+    kind: 'tracking',
+    seededOrderId: 'order-1003',
+    customerFacts: {
+      email: 'kai@example.com',
+      objective:
+        'You need the order for a trip this weekend and want to know exactly when it will arrive. Push for a delivery date. Stop when you get a clear answer or the agent has nothing more to tell you.',
+    },
+  },
+  {
+    id: 'owner-received-only-part-of-the-order',
+    merchant: 'loomhaven',
+    kind: 'tracking',
+    seededOrderId: 'order-1002',
+    customerFacts: {
+      email: 'sam@example.com',
+      objective:
+        'A parcel arrived but part of your order was not in it, and you suspect it got lost. You want to know where the rest is. Stop when you know where the missing part is or the agent has nothing more to tell you.',
+    },
+  },
 ];
