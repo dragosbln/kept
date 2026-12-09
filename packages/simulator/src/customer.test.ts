@@ -140,6 +140,14 @@ describe('briefMessage', () => {
     expect(first).toBeGreaterThan(-1);
     expect(second).toBeGreaterThan(first);
     expect(brief).toContain('Raise one request at a time, in this order.');
+    // The patience is per request here, and running out of it moves the customer on.
+    expect(brief).toContain(
+      'You spend at most 7 messages on one request. After that you give up on it.',
+    );
+    expect(brief).toContain(
+      'If you run out of messages for a request, drop it and raise the next one.',
+    );
+    expect(brief).not.toContain('messages in one chat');
     expect(brief).toContain('only then raise the next one');
     expect(brief).not.toContain('Chat 1');
   });

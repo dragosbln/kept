@@ -558,6 +558,61 @@ describe('simulateRun', () => {
     ]);
   });
 
+  it('patience is counted per conversation: a second chat gets all of it again', async () => {
+    const { factory, probe } = fakeAgent();
+    // A customer that never says it is done: only patience ends its chats.
+    const model = customerModel((call) => `message ${call}`);
+    const result = await simulateRun(assignment(TWO_CHATS, { ...PERSONA, patience: 2 }), BATCH, {
+      agentFactory: factory,
+      customerModel: model,
+    });
+    if (result.status !== 'completed') throw new Error('expected a completed run');
+    expect(result.run.facts.endReasons).toEqual(['patience_exhausted', 'patience_exhausted']);
+    expect(result.run.row.conversations.map((chat) => chat.turns.length)).toEqual([2, 2]);
+    expect(probe.received.map((turn) => turn.message)).toEqual([
+      'message 1',
+      'message 2',
+      'message 3',
+      'message 4',
+    ]);
+    // The customer is told so when the second chat opens.
+    const note = model.calls[2]!.at(-1)!.parts.at(-1)!;
+    expect(note.type === 'text' && note.content).toContain(
+      'You may send up to 2 messages in this chat: the count starts again.',
+    );
+  });
+
+  it('a chat gets the patience once for each ask raised in it', async () => {
+    // Two asks in the first chat, one in the second.
+    const scenario: RefundScenario = {
+      ...TWO_CHATS,
+      asks: [
+        ask('order-1002', 2),
+        ask('order-1002', 1),
+        ask('order-1005', 1, { conversationOrdinal: 2 }),
+      ],
+    };
+    const { factory } = fakeAgent();
+    const model = customerModel((call) => `message ${call}`);
+    const result = await simulateRun(assignment(scenario, { ...PERSONA, patience: 2 }), BATCH, {
+      agentFactory: factory,
+      customerModel: model,
+    });
+    if (result.status !== 'completed') throw new Error('expected a completed run');
+    expect(result.run.row.conversations.map((chat) => chat.turns.length)).toEqual([4, 2]);
+    expect(result.run.facts.endReasons).toEqual(['patience_exhausted', 'patience_exhausted']);
+
+    // A lookup and a policy question are one ask: the patience as it is.
+    for (const single of [LOOKUP, POLICY]) {
+      const one = await simulateRun(assignment(single, { ...PERSONA, patience: 3 }), BATCH, {
+        agentFactory: fakeAgent().factory,
+        customerModel: customerModel((call) => `message ${call}`),
+      });
+      if (one.status !== 'completed') throw new Error('expected a completed run');
+      expect(one.run.row.conversations.map((chat) => chat.turns.length)).toEqual([3]);
+    }
+  });
+
   it('the corpus row names no scenario, persona, seed or toggle (invariant 4)', async () => {
     const { run } = await completed(LOOKUP, saying('Where is it?', 'Thanks.'));
     expect(Object.keys(run.row).toSorted()).toEqual([

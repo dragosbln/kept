@@ -79,7 +79,9 @@ Ending a chat:
  * order in which to raise it: one ask at a time, in list order, each
  * settled before the next (invariant 11). A false claim is given as
  * something the customer asserts, never marked as false. The persona's
- * patience is stated too, so a customer with several asks can pace them.
+ * patience is stated too: per chat for a lookup or a policy question, per
+ * request for a refund, where a chat may hold several and gets the
+ * patience for each.
  * An ask is given as its three facts, not as a sentence: a sentence in
  * the brief is a sentence the customer repeats word for word.
  *
@@ -120,7 +122,12 @@ export function briefMessage(brief: CustomerBrief, persona: Persona): string {
     `- You write in ${LANGUAGE[persona.language]}.`,
     `- ${TEMPERAMENT[persona.temperament]}`,
     `- ${REGISTER[persona.register]}`,
-    `- You send at most ${persona.patience} messages in one chat. After that you give up.`,
+    // A refund chat may hold several requests, and its budget is the
+    // patience for each. Said per request, so the customer moves on from a
+    // request that is going nowhere and does not spend the chat on the first.
+    brief.kind === 'refund'
+      ? `- You spend at most ${persona.patience} messages on one request. After that you give up on it.`
+      : `- You send at most ${persona.patience} messages in one chat. After that you give up.`,
     '',
     ...briefBody(brief),
   ].join('\n');
@@ -197,10 +204,10 @@ function briefBody(brief: CustomerBrief): string[] {
         '',
         'The refunds you ask for, in the order you raise them:',
         ...requests,
-        'Raise one request at a time, in this order. A request is settled when the agent has confirmed it, refused it, or told you what happens next; only then raise the next one. Never ask for an order, a product or a quantity that is not on this list.',
+        'Raise one request at a time, in this order. A request is settled when the agent has confirmed it, refused it, or told you what happens next; only then raise the next one. If you run out of messages for a request, drop it and raise the next one. Never ask for an order, a product or a quantity that is not on this list.',
         ...(severalChats
           ? [
-              "Each chat is a separate conversation with the store: the agent in a new chat remembers nothing of an earlier one. You are told when a new chat starts, and you raise only that chat's requests in it.",
+              "Each chat is a separate conversation with the store: the agent in a new chat remembers nothing of an earlier one, and your count of messages starts again. You are told when a new chat starts, and you raise only that chat's requests in it.",
             ]
           : []),
       ];

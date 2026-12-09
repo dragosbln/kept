@@ -11,7 +11,9 @@
 //      customer's history with it;
 //   4. call the factory, then alternate customer and agent until the
 //      conversation ends; a scenario with a second conversation opens it
-//      at the same clock, with the same customer;
+//      at the same clock, with the same customer, and with a full message
+//      budget again: the persona's patience for each ask of that
+//      conversation;
 //   5. read the traces off the handle and remove the toggle stamp;
 //   6. assemble the corpus row and the run facts, and shut the agent down.
 // The record from step 2 is next used in step 6. Nothing between them is
@@ -68,8 +70,9 @@ export type ConversationOutcome =
  *   answer to it is the last turn (`customer_done`). The mark with no
  *   message before it ends the chat where it stands; as the opening move
  *   there is no chat to end, and the run is void;
- * - the customer has sent `patience` messages and the agent has answered
- *   the last one (`patience_exhausted`);
+ * - the customer has sent `budget` messages and the agent has answered the
+ *   last one (`patience_exhausted`). The budget is the conversation's own:
+ *   see messageBudget;
  * - the agent's turn is terminal: `conversation_full`, or `failed` for any
  *   reason but `internal` (`conversation_full`, `turn_failed`).
  * A turn that fails with reason `internal`, and a customer model that
@@ -78,7 +81,7 @@ export type ConversationOutcome =
 export async function runConversation(
   agent: Pick<EvalAgent, 'handleNewMessage'>,
   customer: CustomerSession,
-  patience: number,
+  budget: number,
 ): Promise<ConversationOutcome> {
   const turns: TranscriptTurn[] = [];
   let conversationId: string | undefined;
@@ -139,7 +142,7 @@ export async function runConversation(
 
     appendToCustomer(customer.history, outcome.message);
     if (move.done) return ended('customer_done');
-    if (turns.length >= patience) return ended('patience_exhausted');
+    if (turns.length >= budget) return ended('patience_exhausted');
   }
 }
 
@@ -163,6 +166,22 @@ function appendToCustomer(history: Message[], content: string): void {
   } else {
     history.push(textMessage('user', content));
   }
+}
+
+/**
+ * How many messages the customer may send in one conversation: the
+ * persona's patience for each ask raised in it. A lookup or a policy
+ * question is one ask. Counted per conversation, so a later chat of the
+ * same run starts with a full budget (invariant 2). The count is pooled:
+ * nothing here knows which ask a message belongs to, so the brief asks the
+ * customer to spend no more than the patience on any one request.
+ */
+function messageBudget(scenario: Scenario, ordinal: number, persona: Persona): number {
+  const asks =
+    scenario.kind === 'refund'
+      ? scenario.asks.filter((ask) => (ask.conversationOrdinal ?? 1) === ordinal).length
+      : 1;
+  return persona.patience * Math.max(1, asks);
 }
 
 /**
@@ -245,13 +264,14 @@ export async function simulateRun(
     const conversations: CorpusConversation[] = [];
     const endReasons: EndReason[] = [];
     for (let ordinal = 1; ordinal <= conversationCount; ordinal += 1) {
+      const budget = messageBudget(scenario, ordinal, persona);
       if (ordinal > 1) {
         appendToCustomer(
           history,
-          `${SIMULATOR_TAG} That chat is closed. You now open chat ${ordinal}: a new conversation with the store, where the agent remembers nothing of the earlier chat. Start with this chat's first request.`,
+          `${SIMULATOR_TAG} That chat is closed. You now open chat ${ordinal}: a new conversation with the store, where the agent remembers nothing of the earlier chat. You may send up to ${budget} messages in this chat: the count starts again. Start with this chat's first request.`,
         );
       }
-      const outcome = await runConversation(handle.agent, customer, persona.patience);
+      const outcome = await runConversation(handle.agent, customer, budget);
       if (outcome.status === 'error') return { status: 'error', runId, error: outcome.error };
       conversations.push(outcome.conversation);
       endReasons.push(outcome.endReason);

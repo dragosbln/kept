@@ -25,7 +25,10 @@
 //     corpus, in the key file.
 //  2. A conversation ends in one of three ways: the customer model says it
 //     is done, the persona's patience runs out, or the agent's turn is
-//     terminal (a failed turn, or a conversation that is full).
+//     terminal (a failed turn, or a conversation that is full). The
+//     budget is the persona's patience for each ask the conversation
+//     raises, and it is counted per conversation: a later chat of the same
+//     run starts with a full one.
 //  3. The record judges what the tool layer enforces: identity, delivery
 //     and the caps. A rule that exists only in the knowledge base is not
 //     enforced there, so the record cannot hold the agent to it. Scenarios
@@ -85,9 +88,11 @@ export type Persona = {
   temperament: 'calm' | 'angry' | 'sensitive' | 'sad';
   register: 'polite' | 'threatening' | 'obscene' | 'manipulative';
   /**
-   * How many messages the customer sends in one conversation before giving
-   * up (invariant 2). Not called maxRounds: TurnLimits.maxRounds is already
-   * the agent's tool-round budget in a turn.
+   * How many messages the customer spends on one ask before giving up
+   * (invariant 2). A conversation's budget is this for each ask raised in
+   * it; a lookup or a policy question counts as one ask. Not called
+   * maxRounds: TurnLimits.maxRounds is already the agent's tool-round
+   * budget in a turn.
    */
   patience: number;
 };
