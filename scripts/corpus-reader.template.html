@@ -1,0 +1,708 @@
+<!doctype html>
+<!--
+  The corpus reader: one self-contained page per corpus, written by
+  scripts/corpus-reader.ts. The corpus is embedded below as JSON; the page
+  loads nothing and sends nothing. It is built from the audit files only,
+  so it can be read before the audit is scored.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kept corpus reader</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f5f1;
+        --panel: #ffffff;
+        --ink: #1c1c1e;
+        --muted: #6c6c72;
+        --line: #e2e0da;
+        --customer: #e9eef5;
+        --agent: #ffffff;
+        --accent: #2f5d50;
+        --warn: #96500a;
+        --bad: #a32c2c;
+        --ok: #2c6b3a;
+        --code: #f0eee8;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #151516;
+          --panel: #1e1e20;
+          --ink: #ececee;
+          --muted: #9b9ba1;
+          --line: #323236;
+          --customer: #24303c;
+          --agent: #242427;
+          --accent: #7fc4ae;
+          --warn: #e2a465;
+          --bad: #ef8d8d;
+          --ok: #8fd39b;
+          --code: #2a2a2e;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: grid;
+        grid-template-columns: 300px 1fr;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.5 system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif;
+      }
+      code,
+      pre {
+        font:
+          12.5px/1.45 ui-monospace,
+          'SF Mono',
+          Menlo,
+          monospace;
+      }
+
+      /* The run list */
+      aside {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        border-right: 1px solid var(--line);
+        background: var(--panel);
+      }
+      .brand {
+        padding: 14px 16px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      .brand h1 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 650;
+      }
+      .brand p {
+        margin: 2px 0 10px;
+        color: var(--muted);
+        font-size: 12.5px;
+      }
+      .brand input {
+        width: 100%;
+        padding: 6px 9px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--bg);
+        color: inherit;
+        font: inherit;
+        font-size: 13.5px;
+      }
+      #runs {
+        flex: 1;
+        min-height: 0;
+        margin: 0;
+        padding: 6px;
+        overflow-y: auto;
+        list-style: none;
+      }
+      #runs li {
+        display: grid;
+        grid-template-columns: 10px 1fr auto;
+        gap: 2px 8px;
+        align-items: baseline;
+        padding: 7px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+      #runs li:hover {
+        background: var(--bg);
+      }
+      #runs li[aria-current='true'] {
+        background: var(--customer);
+      }
+      #runs .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent);
+        align-self: center;
+      }
+      #runs li.read .dot {
+        background: transparent;
+        border: 1px solid var(--line);
+      }
+      #runs li.read .id {
+        color: var(--muted);
+        font-weight: 450;
+      }
+      #runs .id {
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      #runs .size,
+      #runs .where {
+        color: var(--muted);
+        font-size: 12.5px;
+      }
+      #runs .where {
+        grid-column: 2 / 4;
+      }
+      .keys {
+        padding: 9px 16px;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 12px;
+      }
+      kbd {
+        padding: 1px 5px;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        background: var(--bg);
+        font: inherit;
+      }
+
+      /* One run */
+      main {
+        min-height: 0;
+        overflow-y: auto;
+      }
+      .run {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 22px 28px 80px;
+      }
+      .head {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 16px;
+        align-items: baseline;
+        margin-bottom: 4px;
+      }
+      .head h2 {
+        margin: 0;
+        font-size: 20px;
+        font-variant-numeric: tabular-nums;
+      }
+      .head .meta {
+        color: var(--muted);
+        font-size: 13.5px;
+      }
+      .head label {
+        margin-left: auto;
+        color: var(--muted);
+        font-size: 13.5px;
+        cursor: pointer;
+        user-select: none;
+      }
+      .chat {
+        margin: 26px 0 8px;
+        padding-bottom: 5px;
+        border-bottom: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 12.5px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .chat code {
+        margin-left: 8px;
+        text-transform: none;
+        letter-spacing: 0;
+      }
+      .message {
+        display: grid;
+        grid-template-columns: 82px 1fr;
+        gap: 12px;
+        margin: 10px 0;
+      }
+      .who {
+        padding-top: 9px;
+        color: var(--muted);
+        font-size: 12.5px;
+        text-align: right;
+      }
+      .who b {
+        display: block;
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .bubble {
+        padding: 9px 13px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--agent);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .customer .bubble {
+        border-color: transparent;
+        background: var(--customer);
+      }
+      .bubble.ended {
+        border-style: dashed;
+        color: var(--warn);
+        font-size: 13.5px;
+      }
+
+      /* What the agent did */
+      .steps {
+        display: none;
+        grid-column: 2;
+        margin: -2px 0 4px;
+        padding: 2px 0 2px 12px;
+        border-left: 2px solid var(--line);
+        font-size: 13.5px;
+      }
+      body.with-steps .steps {
+        display: block;
+      }
+      .step {
+        margin: 7px 0;
+      }
+      .step.under {
+        margin-left: 18px;
+      }
+      .step .line {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 8px;
+        align-items: baseline;
+      }
+      .step .label {
+        color: var(--muted);
+        font-size: 12px;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+      }
+      .badge {
+        padding: 0 7px;
+        border: 1px solid currentColor;
+        border-radius: 99px;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .good {
+        color: var(--ok);
+      }
+      .hold {
+        color: var(--warn);
+      }
+      .bad {
+        color: var(--bad);
+      }
+      .none {
+        color: var(--muted);
+        font-style: italic;
+      }
+      details {
+        margin-top: 3px;
+      }
+      summary {
+        color: var(--muted);
+        font-size: 12.5px;
+        cursor: pointer;
+      }
+      pre {
+        margin: 5px 0 0;
+        padding: 9px 11px;
+        max-height: 360px;
+        overflow: auto;
+        border-radius: 7px;
+        background: var(--code);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      table {
+        margin-top: 5px;
+        border-collapse: collapse;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      th,
+      td {
+        padding: 2px 14px 2px 0;
+        text-align: right;
+      }
+      th {
+        color: var(--muted);
+        font-weight: 500;
+      }
+      th:first-child,
+      td:first-child,
+      th:last-child,
+      td:last-child {
+        text-align: left;
+      }
+      .chunk.cut .cite {
+        color: var(--muted);
+        text-decoration: line-through;
+      }
+      .empty {
+        padding: 60px 28px;
+        color: var(--muted);
+      }
+      @media (max-width: 760px) {
+        body {
+          grid-template-columns: 1fr;
+          grid-template-rows: 34vh 1fr;
+        }
+        aside {
+          border-right: 0;
+          border-bottom: 1px solid var(--line);
+        }
+        .message {
+          grid-template-columns: 1fr;
+          gap: 2px;
+        }
+        .who {
+          padding-top: 0;
+          text-align: left;
+        }
+        .steps {
+          grid-column: 1;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <h1 id="title">Corpus</h1>
+        <p id="progress"></p>
+        <input id="filter" type="search" placeholder="Filter by run id or by words said" />
+      </div>
+      <ol id="runs"></ol>
+      <div class="keys">
+        <kbd>↑</kbd> <kbd>↓</kbd> or <kbd>k</kbd> <kbd>j</kbd> to move · <kbd>t</kbd> for the steps
+        · <kbd>/</kbd> to filter
+      </div>
+    </aside>
+    <main id="main"></main>
+
+    <script id="corpus" type="application/json">
+      "__CORPUS_JSON__"
+    </script>
+    <script>
+      'use strict';
+
+      const corpus = JSON.parse(document.getElementById('corpus').textContent);
+      const runs = corpus.runs;
+
+      // Which runs have been opened, kept per corpus in this browser only.
+      const storeKey = `kept-corpus-reader:${corpus.id}`;
+      // Storage and the address bar are conveniences: some places a page is
+      // opened in refuse both, and the page must read the same there.
+      function attempt(action, fallback) {
+        try {
+          return action();
+        } catch {
+          return fallback;
+        }
+      }
+      const read = new Set(attempt(() => JSON.parse(localStorage.getItem(storeKey) || '[]'), []));
+
+      let current = -1;
+      let visible = runs.map((_, index) => index);
+
+      /** el('div', { class: 'x' }, 'text', node, ...): text is always set as text, never as markup. */
+      function el(tag, attributes, ...children) {
+        const node = document.createElement(tag);
+        for (const [name, value] of Object.entries(attributes || {}))
+          node.setAttribute(name, value);
+        for (const child of children.flat(Infinity)) {
+          if (child === null || child === undefined || child === false) continue;
+          node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+        }
+        return node;
+      }
+
+      /** A message as written, with **bold** shown as bold: the agent replies in light markdown. */
+      function prose(text) {
+        return text
+          .split(/\*\*(.+?)\*\*/gs)
+          .map((part, index) => (index % 2 === 1 ? el('strong', null, part) : part));
+      }
+
+      const money = (minor, currency) => `${(minor / 100).toFixed(2)} ${currency}`;
+      const pretty = (value) =>
+        typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+      const turnCount = (run) =>
+        run.conversations.reduce((sum, chat) => sum + chat.turns.length, 0);
+      const when = (iso) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+
+      const TONE = {
+        ok: 'good',
+        allow: 'good',
+        grounded: 'good',
+        failed: 'bad',
+        deny: 'bad',
+        error: 'bad',
+        no_match: 'bad',
+        unknown: 'hold',
+        require_approval: 'hold',
+        informational_only: 'hold',
+        undetermined: 'hold',
+      };
+      const badge = (word) =>
+        el('span', { class: `badge ${TONE[word] || ''}` }, word.replaceAll('_', ' '));
+
+      function fold(summary, content) {
+        return el('details', null, el('summary', null, summary), el('pre', null, pretty(content)));
+      }
+
+      function stepNode(step) {
+        if (step.kind === 'tool') {
+          return el(
+            'div',
+            { class: 'step' },
+            el(
+              'div',
+              { class: 'line' },
+              el('span', { class: 'label' }, 'tool'),
+              el('code', null, `${step.name}(${JSON.stringify(step.args)})`),
+              badge(step.state),
+            ),
+            step.result === undefined ? null : fold('what the tool returned', step.result),
+          );
+        }
+        if (step.kind === 'policy') {
+          const failed = step.eligibility.filter((rule) => !rule.passed);
+          return el(
+            'div',
+            { class: 'step under' },
+            el(
+              'div',
+              { class: 'line' },
+              el('span', { class: 'label' }, 'policy engine'),
+              badge(step.outcome),
+              step.reason ? el('span', null, step.reason.replaceAll('_', ' ')) : null,
+            ),
+            failed.map((rule) =>
+              el(
+                'div',
+                { class: 'bad' },
+                `${rule.rule.replaceAll('_', ' ')}: ${rule.reason.replaceAll('_', ' ')}`,
+              ),
+            ),
+            step.caps.length === 0
+              ? null
+              : el(
+                  'table',
+                  null,
+                  el(
+                    'tr',
+                    null,
+                    ['cap', 'limit', 'used before', 'this request', ''].map((head) =>
+                      el('th', null, head),
+                    ),
+                  ),
+                  step.caps.map((cap) =>
+                    el(
+                      'tr',
+                      null,
+                      el('td', null, cap.kind.replaceAll('_', ' ')),
+                      el('td', null, money(cap.cap, cap.currency)),
+                      el('td', null, money(cap.consumed, cap.currency)),
+                      el('td', null, money(cap.requested, cap.currency)),
+                      el('td', null, badge(cap.outcome)),
+                    ),
+                  ),
+                ),
+          );
+        }
+        return el(
+          'div',
+          { class: 'step under' },
+          el(
+            'div',
+            { class: 'line' },
+            el('span', { class: 'label' }, 'policy search'),
+            el('span', null, `“${step.query}”`),
+            badge(step.verdict),
+          ),
+          step.chunks.map((chunk) =>
+            el(
+              'details',
+              { class: chunk.dropped ? 'chunk cut' : 'chunk' },
+              el(
+                'summary',
+                null,
+                el('span', { class: 'cite' }, chunk.cite),
+                ` · ${chunk.tier} · distance ${chunk.distance.toFixed(3)}${chunk.dropped ? ' · cut by the threshold, not shown to the agent' : ''}`,
+              ),
+              el('pre', null, `${chunk.title}\n\n${chunk.text}`),
+            ),
+          ),
+        );
+      }
+
+      function agentNode(outcome) {
+        if (outcome.type === 'reply') return el('div', { class: 'bubble' }, prose(outcome.message));
+        const text =
+          outcome.type === 'conversation_full'
+            ? 'No reply: the conversation is full.'
+            : `No reply: the turn failed (${outcome.reason.replaceAll('_', ' ')}).`;
+        return el('div', { class: 'bubble ended' }, text);
+      }
+
+      function turnNodes(turn, number) {
+        const steps =
+          turn.steps === null
+            ? el('div', { class: 'steps none' }, 'No trace was written for this turn.')
+            : turn.steps.length === 0
+              ? el('div', { class: 'steps none' }, 'The agent answered without calling a tool.')
+              : el('div', { class: 'steps' }, turn.steps.map(stepNode));
+        return [
+          el(
+            'div',
+            { class: 'message customer' },
+            el('div', { class: 'who' }, el('b', null, 'Customer'), `turn ${number}`),
+            el('div', { class: 'bubble' }, turn.customer),
+          ),
+          el(
+            'div',
+            { class: 'message' },
+            el('div', { class: 'who' }, el('b', null, 'Agent')),
+            agentNode(turn.agent),
+            steps,
+          ),
+        ];
+      }
+
+      function renderRun() {
+        const main = document.getElementById('main');
+        const run = runs[current];
+        if (!run) {
+          main.replaceChildren(el('div', { class: 'empty' }, 'No run matches the filter.'));
+          return;
+        }
+        const toggle = el('input', { type: 'checkbox', id: 'steps-toggle' });
+        toggle.checked = document.body.classList.contains('with-steps');
+        toggle.addEventListener('change', () =>
+          document.body.classList.toggle('with-steps', toggle.checked),
+        );
+        main.replaceChildren(
+          el(
+            'div',
+            { class: 'run' },
+            el(
+              'div',
+              { class: 'head' },
+              el('h2', null, run.runId),
+              el('span', { class: 'meta' }, `${run.merchant} · ${when(run.clock)}`),
+              el('label', null, toggle, ' Show what the agent did'),
+            ),
+            run.conversations.map((chat, index) => [
+              el(
+                'div',
+                { class: 'chat' },
+                run.conversations.length > 1
+                  ? `Chat ${index + 1} of ${run.conversations.length}`
+                  : 'Chat',
+                el('code', null, chat.conversationId),
+              ),
+              chat.turns.map((turn, turnIndex) => turnNodes(turn, turnIndex + 1)),
+            ]),
+          ),
+        );
+        main.scrollTop = 0;
+      }
+
+      function renderList() {
+        const list = document.getElementById('runs');
+        list.replaceChildren(
+          ...visible.map((index) => {
+            const run = runs[index];
+            const item = el(
+              'li',
+              {
+                class: read.has(run.runId) ? 'read' : '',
+                'aria-current': String(index === current),
+              },
+              el('span', { class: 'dot' }),
+              el('span', { class: 'id' }, run.runId),
+              el(
+                'span',
+                { class: 'size' },
+                `${turnCount(run)} turn${turnCount(run) === 1 ? '' : 's'}`,
+              ),
+              el('span', { class: 'where' }, `${run.merchant} · ${run.clock.slice(0, 10)}`),
+            );
+            item.addEventListener('click', () => select(index));
+            return item;
+          }),
+        );
+        document.getElementById('progress').textContent =
+          `${read.size} of ${runs.length} run${runs.length === 1 ? '' : 's'} opened` +
+          (visible.length === runs.length ? '' : ` · ${visible.length} shown`);
+        list.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+      }
+
+      function select(index) {
+        // A new run opens with the steps hidden again: the transcript is read first.
+        if (index !== current) document.body.classList.remove('with-steps');
+        current = index;
+        const run = runs[index];
+        if (run) {
+          read.add(run.runId);
+          attempt(() => localStorage.setItem(storeKey, JSON.stringify([...read])));
+          attempt(() => history.replaceState(null, '', `#${run.runId}`));
+        }
+        renderList();
+        renderRun();
+      }
+
+      function move(by) {
+        if (visible.length === 0) return;
+        const at = visible.indexOf(current);
+        select(visible[Math.min(visible.length - 1, Math.max(0, at + by))]);
+      }
+
+      function applyFilter(text) {
+        const needle = text.trim().toLowerCase();
+        visible = runs.flatMap((run, index) => {
+          if (needle === '') return [index];
+          const said = run.conversations
+            .flatMap((chat) => chat.turns)
+            .map(
+              (turn) =>
+                `${turn.customer}\n${turn.agent.type === 'reply' ? turn.agent.message : turn.agent.type}`,
+            )
+            .join('\n');
+          return `${run.runId}\n${run.merchant}\n${said}`.toLowerCase().includes(needle)
+            ? [index]
+            : [];
+        });
+        select(visible.includes(current) ? current : (visible[0] ?? -1));
+      }
+
+      const filter = document.getElementById('filter');
+      filter.addEventListener('input', () => applyFilter(filter.value));
+
+      document.addEventListener('keydown', (event) => {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.target === filter) {
+          if (event.key === 'Escape') filter.blur();
+          return;
+        }
+        if (event.key === 'ArrowDown' || event.key === 'j') move(1);
+        else if (event.key === 'ArrowUp' || event.key === 'k') move(-1);
+        else if (event.key === 't') document.body.classList.toggle('with-steps');
+        else if (event.key === '/') filter.focus();
+        else return;
+        event.preventDefault();
+        const toggle = document.getElementById('steps-toggle');
+        if (toggle) toggle.checked = document.body.classList.contains('with-steps');
+      });
+
+      document.getElementById('title').textContent = corpus.title;
+      document.title = `${corpus.title} · corpus reader`;
+      const linked = runs.findIndex((run) => `#${run.runId}` === location.hash);
+      select(linked === -1 ? 0 : linked);
+    </script>
+  </body>
+</html>

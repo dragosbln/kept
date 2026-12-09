@@ -13,6 +13,7 @@
 // What it writes, under --out:
 //   audit/corpus.jsonl   one conversation set per run: what the auditor reads first
 //   audit/traces.jsonl   the traces, toggle stamp removed: read second
+//   audit/reader.html    both as one page to read in a browser: `pnpm simulate:read <dir>` rewrites it
 //   key/key.jsonl        the answer key: read after the audit, to score it
 //   key/batch.json       the batch: seed, count, window, toggles, prompts
 //   key/errors.jsonl     runs that produced nothing, when there are any
@@ -67,6 +68,7 @@ import {
 } from '../packages/simulator/src/index.ts';
 import type { BatchConfig } from '../packages/simulator/src/index.ts';
 import { createFactory } from './agent-factory.ts';
+import { writeCorpusReader } from './corpus-reader.ts';
 
 const REPO_ROOT = path.join(import.meta.dirname, '..');
 
@@ -305,11 +307,14 @@ async function main(): Promise<void> {
   }
   await langfuse?.flush();
 
+  // The page a person reads the corpus in. A batch with no run has none.
+  const reader = done > errors ? await writeCorpusReader(out) : undefined;
+
   const minutes = ((Date.now() - startedAt) / 60_000).toFixed(1);
   console.log(
     `\nsimulate: ${done - errors} run(s) written, ${errors} without a result, in ${minutes} min
-  read first   ${path.relative(REPO_ROOT, path.join(auditDir, CORPUS_FILE))}
-  read second  ${path.relative(REPO_ROOT, path.join(auditDir, TRACES_FILE))}
+  open in a browser  ${reader ? path.relative(REPO_ROOT, reader.file) : 'nothing: no run produced a result'}
+  the same as files  ${path.relative(REPO_ROOT, path.join(auditDir, CORPUS_FILE))}, then ${TRACES_FILE}
   after the audit, to score it: ${path.relative(REPO_ROOT, keyDir)}/`,
   );
   if (errors > 0) process.exitCode = 1;

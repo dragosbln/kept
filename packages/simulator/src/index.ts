@@ -86,6 +86,7 @@ export {
   ERRORS_FILE,
   KEY_DIR,
   KEY_FILE,
+  READER_FILE,
   TRACES_FILE,
   WITHHELD,
   batchManifest,
@@ -94,3 +95,5 @@ export {
   traceLine,
   withholdToggles,
 } from './corpus.js';
+export { toReaderRun } from './reader.js';
+export type { ReaderCap, ReaderChunk, ReaderRun, ReaderStep, ReaderTurn } from './reader.js';

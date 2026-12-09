@@ -2,6 +2,7 @@
 //
 //   <out>/audit/corpus.jsonl   one CorpusRow per run: what the auditor reads first
 //   <out>/audit/traces.jsonl   one trace per line, toggle stamp removed: read second
+//   <out>/audit/reader.html    both of the above as one page for a person; made from them, holds nothing more
 //   <out>/key/key.jsonl        one RunFacts per run: read after the audit, to score it
 //   <out>/key/batch.json       the batch itself: seed, count, window, toggles, prompts
 //   <out>/key/errors.jsonl     the runs that produced nothing, when there are any
@@ -18,6 +19,7 @@ export const AUDIT_DIR = 'audit';
 export const KEY_DIR = 'key';
 export const CORPUS_FILE = 'corpus.jsonl';
 export const TRACES_FILE = 'traces.jsonl';
+export const READER_FILE = 'reader.html';
 export const KEY_FILE = 'key.jsonl';
 export const BATCH_FILE = 'batch.json';
 /** On the key side: the cause of a run that produced nothing may name its scenario. */
