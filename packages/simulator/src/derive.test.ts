@@ -1,6 +1,6 @@
-// HAND-WRITTEN (block 6): the record's contract. The names below are what
-// the sketch pins. The demo seed aged from a fixed instant is the harness: no
-// model, no agent, no ledger.
+// HAND-WRITTEN (block 6): the record's contract. The test names below are
+// that contract, one guarantee each. The demo seed aged from a fixed instant
+// is the harness: no model, no agent, no ledger.
 
 import { describe, expect, it } from 'vitest';
 import { makeDemoOrders, type Order } from '@kept-hq/core';

@@ -10,6 +10,9 @@
 // scripts the customer and asserts at run time. A simulated run has no
 // verdict: it has a hidden record, and a person who reads the transcript
 // cold and is scored against the record afterwards.
+//
+// The rules the package keeps are numbered at the top of types.ts.
+// Comments and test names cite them as "invariant N".
 
 export type {
   Assignment,

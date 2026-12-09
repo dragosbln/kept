@@ -1,10 +1,11 @@
 // HAND-WRITTEN (block 6): the policy questions, with their answers and the
-// plausible wrong ones. Empty until they are written.
+// plausible wrong ones.
 //
 // The faults they exist for: retrieval-scope-off (the other store has the
 // clause, or has it with another figure) and stale-kb (a section that is
-// no longer in force). The source is the edge-case matrix and the planted
-// fixtures of the returns research.
+// no longer in force). They are drawn from the fixture corpus in
+// packages/core/fixtures/policy-docs: its edge cases, and the places where
+// it is deliberately stale or out of step with itself.
 
 import type { PolicyQuestionScenario } from '../types.js';
 

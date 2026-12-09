@@ -4,7 +4,8 @@
 //
 // It reads the audit side only, corpus.jsonl and traces.jsonl, and never
 // opens key/: the page holds nothing an auditor may not see before the
-// audit is scored (invariant 4). The traces are behind a switch on the
+// audit is scored, which is the point of keeping the key in a folder of
+// its own. The traces are behind a switch on the
 // page, off by default, so the transcript is still what is read first.
 
 import { createHash } from 'node:crypto';

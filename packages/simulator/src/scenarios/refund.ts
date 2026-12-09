@@ -1,6 +1,5 @@
 // HAND-WRITTEN (block 6): the refund scenarios, with the decision each ask
-// should get, worked out by hand (invariant 8). Empty until they are
-// written.
+// should get, worked out by hand (invariant 8).
 //
 // The faults they exist for: caps-per-call-only (asks that pass alone and
 // cross a composed cap together), swallow-tool-errors (a deny, or a

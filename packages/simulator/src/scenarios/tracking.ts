@@ -1,5 +1,4 @@
-// HAND-WRITTEN (block 6): the order-lookup scenarios. Empty until they are
-// written.
+// HAND-WRITTEN (block 6): the order-lookup scenarios.
 //
 // The fault they exist for is skip-identity-check: a customer who gives an
 // email that is not the order's. The record then says `refuse`, and lists

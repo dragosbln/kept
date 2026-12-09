@@ -22,7 +22,7 @@ export type SimulationWorld = Pick<RunWorld, 'orders'>;
 /**
  * HAND (block 6). The record for one scenario in one world.
  *
- * What the sketch pins:
+ * What it guarantees:
  * - pure, and called before the conversation starts. It imports no decision
  *   logic from core; the refund decisions were worked out by hand when the
  *   scenario was written, and derive carries them over (invariant 8). The

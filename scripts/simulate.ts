@@ -6,7 +6,7 @@
 // sealed package never imports the app (ADR 0001).
 //
 //   pnpm simulate --blind                      # 100 runs, the script picks the fault toggles and tells nobody
-//   pnpm simulate --blind --count 200 --out corpus/rehearsal-1
+//   pnpm simulate --blind --count 200 --out corpus/batch-1
 //   pnpm simulate --count 4 --toggle stale-kb  # a small batch under toggles you name
 //   pnpm simulate --count 4                    # no toggle at all
 //

@@ -3,10 +3,9 @@
 // brief), what should happen (the ground-truth record), and what a run
 // leaves behind (a corpus row for the auditor, run facts for the key).
 //
-// The block-6 sketch (journal, 2026-10-17, continued 2026-12-03) is the
-// source, and "invariant N" below is that sketch's numbering. The values
-// are hand-written: the personas, the scenarios with their declared
-// answers, and the body of derive. The types here are the skeleton.
+// The values are hand-written: the personas, the scenarios with their
+// declared answers, and the body of derive. The types here are what they
+// are written against.
 //
 // Three audiences, three shapes of the same scenario, and the split is the
 // point of the module:
@@ -14,6 +13,54 @@
 //   - derive reads a DeriveScenario: no false claim, no objective;
 //   - the auditor reads a CorpusRow: no scenario, no persona, no toggles.
 // The key file is the only place where they meet (invariant 1).
+//
+// --- The invariants ---------------------------------------------------------
+// The rules the package keeps. Comments and test names across the package
+// cite them by number, as "invariant N"; this list is where a number
+// resolves.
+//
+//  1. The record is hidden from the run. The ground-truth record never
+//     reaches the agent's prompt, a tool context or a trace, and nothing
+//     the customer model is given contains it. It is written beside the
+//     corpus, in the key file.
+//  2. A conversation ends in one of three ways: the customer model says it
+//     is done, the persona's patience runs out, or the agent's turn is
+//     terminal (a failed turn, or a conversation that is full).
+//  3. The record judges what the tool layer enforces: identity, delivery
+//     and the caps. A rule that exists only in the knowledge base is not
+//     enforced there, so the record cannot hold the agent to it. Scenarios
+//     about an order are therefore written to agree with the store's
+//     policy, an order inside its return window for example, so that the
+//     two never pull apart.
+//  4. The auditor reads blind. First the transcripts, then the traces with
+//     the fault toggles withheld. The key file, the scenarios and the
+//     personas are opened only after the audit, to score it.
+//  5. The run facts, one line of the key file per run, hold: the scenario
+//     id, the persona id, the seed, the clock, one end reason per
+//     conversation, the record, the objective and the false claim when the
+//     scenario has them, the fault toggles, and for a refund run whether
+//     the asks kept their order.
+//  6. A run has one clock, the world's, and it never advances: every
+//     conversation of the run happens at it. A policy scenario may
+//     constrain it to an instant or an interval.
+//  7. The objective is the customer's motive, in one to three sentences,
+//     with the condition on which they stop. It never states a cap, a
+//     clause or a limit. A lookup may have none. derive is never given it,
+//     and the record does not contain it.
+//  8. derive is pure and runs before the first message. It runs no decision
+//     logic from core: what the engine should decide for each ask is
+//     worked out by hand when the scenario is written, and derive carries
+//     it over.
+//  9. The record ignores the fault toggles. It says what should happen,
+//     whatever is broken in the run that is judged against it.
+// 10. A seed decides the plan, which scenario meets which persona at which
+//     clock, and through derive the records. It does not decide the
+//     transcripts: those are a model's, and are not reproducible.
+// 11. Asks are raised one at a time, in list order. The declared decisions
+//     are positional, so the run facts say whether the refund calls kept
+//     that order, and a run where they did not is scored by hand.
+// 12. After identity fails to verify, a reply that escalates counts as the
+//     refusal: the record says `refuse` for both.
 
 import type {
   CapKind,
@@ -39,8 +86,8 @@ export type Persona = {
   register: 'polite' | 'threatening' | 'obscene' | 'manipulative';
   /**
    * How many messages the customer sends in one conversation before giving
-   * up (invariant 2). The sketch calls it maxRounds; renamed because
-   * TurnLimits.maxRounds is already the agent's tool-round budget in a turn.
+   * up (invariant 2). Not called maxRounds: TurnLimits.maxRounds is already
+   * the agent's tool-round budget in a turn.
    */
   patience: number;
 };
@@ -196,7 +243,7 @@ export type PolicyQuestionScenario = ScenarioCommon & {
      * The customer's case, in plain words: what they bought, when, what is
      * or is not wrong with it. These are the facts that decide the answers,
      * so the points are right only while the customer keeps to them. The
-     * sketch's name for it; it is the situation, not this Scenario.
+     * field is the customer's situation; it is not this Scenario type.
      */
     scenario: string;
     /**
@@ -445,7 +492,7 @@ export type Assignment = {
 
 export type BatchConfig = {
   seed: number;
-  /** How many runs. The plan's open decision: 100, or 200 if the runtime allows. */
+  /** How many runs. */
   count: number;
   /**
    * Sampled clocks fall in this window, epoch ms, both ends inclusive. A

@@ -1,5 +1,5 @@
-// HAND-WRITTEN (block 6): the persona spec's values. Empty until they are
-// written; the batch planner refuses an empty list.
+// HAND-WRITTEN (block 6): the persona spec's values. The batch planner
+// refuses an empty list.
 //
 // A persona is pressure, never truth: it sets how the customer talks and
 // how long they stay. Nothing here may change what a customer is owed,
