@@ -26,6 +26,7 @@
     "attack": "tsx --env-file-if-exists=.env scripts/attack.ts",
     "evals": "tsx --env-file-if-exists=.env scripts/evals.ts",
     "evals:summary": "tsx scripts/evals-matrix-summary.ts",
+    "simulate": "tsx --env-file-if-exists=.env scripts/simulate.ts",
     "db:migrate": "tsx --env-file-if-exists=.env scripts/db-migrate.ts",
     "db:generate": "pnpm --filter @kept-hq/core exec drizzle-kit generate",
     "kb:ingest": "tsx --env-file-if-exists=.env scripts/kb-ingest.ts",

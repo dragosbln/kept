@@ -27,3 +27,6 @@ config/policy.json
 
 # eval reports from `pnpm evals --json`: local calibration evidence, CI keeps its own as artifacts
 reports/
+
+# corpora from `pnpm simulate`: each holds an answer key that is not to be opened before its audit
+corpus/
