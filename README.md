@@ -149,7 +149,7 @@ pnpm demo:widget
 
 and open the printed URL with `?endpoint=http://localhost:3100` appended.
 Without that query parameter the playground runs on a scripted mock and
-needs no server. The demo store has five orders to ask about:
+needs no server. The demo store has six orders to ask about:
 
 | Order        | Customer         | State                                                                |
 | ------------ | ---------------- | -------------------------------------------------------------------- |
@@ -158,6 +158,7 @@ needs no server. The demo store has five orders to ask about:
 | `order-1003` | kai@example.com  | Placed six hours ago, nothing shipped yet                            |
 | `order-1004` | ana@example.com  | Delivered, in EUR: one rain jacket                                   |
 | `order-1005` | sam@example.com  | Delivered three weeks ago: one base layer                            |
+| `order-1006` | ana@example.com  | Delivered a week ago: one hoodie                                     |
 
 Use `pnpm dev` instead of `pnpm start` when editing the service: it
 restarts on every file change, which also wipes the in-memory ledger,

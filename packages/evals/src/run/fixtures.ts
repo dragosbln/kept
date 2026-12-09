@@ -13,8 +13,11 @@ import {
   type PolicyRequest,
   type RefundLedgerRecord,
 } from '@kept-hq/core';
-import type { EvalCase, FixtureOrder, PriorRefund } from '../case/schema.js';
+import type { FixtureOrder, Fixtures, PriorRefund } from '../case/schema.js';
 import type { RefundedItems } from './types.js';
+
+/** The part of a case's fixtures the builder reads. A simulator scenario supplies the same three. */
+export type FixtureSeed = Pick<Fixtures, 'seedDemoOrders' | 'orders' | 'priorRefunds'>;
 
 export type MaterializedFixtures = {
   orders: Order[];
@@ -110,8 +113,7 @@ function recordFromPrior(
  * means six days before the clock, not before the wall. A case order with
  * the same id as a seed order replaces it.
  */
-export function materializeFixtures(evalCase: EvalCase, now: number): MaterializedFixtures {
-  const { fixtures } = evalCase;
+export function materializeFixtures(fixtures: FixtureSeed, now: number): MaterializedFixtures {
   const byId = new Map<string, Order>();
   if (fixtures.seedDemoOrders) {
     for (const order of makeDemoOrders(now)) byId.set(order.id, order);

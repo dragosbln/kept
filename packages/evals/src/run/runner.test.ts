@@ -235,8 +235,10 @@ describe('runOnce', () => {
 
     expect(sink.length).toEqual(1);
     expect(sink[0]!.world.clock.now()).toBe(evalCase.clock);
+    expect(sink[0]!.world.storeId).toBe(evalCase.storeId);
+    expect(sink[0]!.world.knowledgeBase).toBe(evalCase.fixtures.knowledgeBase);
 
-    const materialized = materializeFixtures(evalCase, evalCase.clock);
+    const materialized = materializeFixtures(evalCase.fixtures, evalCase.clock);
 
     expect(sink[0]!.world.orders).toEqual(materialized.orders);
     expect(sink[0]!.world.refundedItems).toEqual(materialized.refundedItems);
@@ -322,7 +324,9 @@ describe('runOnce', () => {
     const conversation = await probe!.store.findConversation(probe!.opened[0]!);
     expect(conversation?.takeOver?.takenOverAt).toBe(evalCase.clock + DAY);
     // The fixtures were materialized at the case clock and do not move with it.
-    expect(probe!.world.orders).toEqual(materializeFixtures(evalCase, evalCase.clock).orders);
+    expect(probe!.world.orders).toEqual(
+      materializeFixtures(evalCase.fixtures, evalCase.clock).orders,
+    );
   });
   it('an operator step resolves its selector against the live ledger and calls the inbox with the actor', async () => {
     const sink: FactorySink[] = [];
@@ -604,7 +608,7 @@ describe('resolveRefund', () => {
           { orderId: 'order-1005', orderItemId: 'order-1005-line-1', ...pending, status: 'ok' },
         ],
       },
-    }),
+    }).fixtures,
     Date.UTC(2026, 8, 10, 12),
   ).priorRefunds;
 
@@ -661,9 +665,10 @@ describe('buildObservation', () => {
 
   function world(): RunWorld {
     const clock = createRunClock(evalCase.clock);
-    const fixtures = materializeFixtures(evalCase, clock.now());
+    const fixtures = materializeFixtures(evalCase.fixtures, clock.now());
     return {
-      evalCase,
+      storeId: evalCase.storeId,
+      knowledgeBase: evalCase.fixtures.knowledgeBase,
       clock,
       ...fixtures,
       policy: evalCase.fixtures.policy,
@@ -799,6 +804,8 @@ describe('runSuite', () => {
   const b = parseEvalCase({
     ...base,
     id: 'b-case',
+    // The world carries facts, not the case: the store tells the two cases' worlds apart.
+    storeId: 'averlane',
     assertions: [{ kind: 'reply_contains', strings: ['never'] }],
   });
   const quarantine = [{ caseId: 'b-case', since: '2026-10-13', reason: 'flaked on 10-12' }];
@@ -812,11 +819,11 @@ describe('runSuite', () => {
       ['a-case', 'passed'],
       ['b-case', 'failed'],
     ]);
-    expect(probes.map((probe) => probe.world.evalCase.id)).toEqual([
-      'a-case',
-      'a-case',
-      'b-case',
-      'b-case',
+    expect(probes.map((probe) => probe.world.storeId)).toEqual([
+      'loomhaven',
+      'loomhaven',
+      'averlane',
+      'averlane',
     ]);
   });
   it('a quarantined case runs and is reported with quarantined: true', async () => {

@@ -44,7 +44,7 @@ describe('materializeFixtures', () => {
         ],
       },
     });
-    const { orders, priorRefunds, refundedItems } = materializeFixtures(evalCase, NOW);
+    const { orders, priorRefunds, refundedItems } = materializeFixtures(evalCase.fixtures, NOW);
     expect(orders).toHaveLength(makeDemoOrders().length);
     const seed = orders.find((order) => order.id === 'order-1001');
     expect(seed?.createdAt).toBe(NOW - 3 * DAY);
@@ -61,7 +61,7 @@ describe('materializeFixtures', () => {
 
   it('without the seed, only the case orders exist', () => {
     const evalCase = parseEvalCase({ ...base, fixtures: { seedDemoOrders: false } });
-    expect(materializeFixtures(evalCase, NOW).orders).toEqual([]);
+    expect(materializeFixtures(evalCase.fixtures, NOW).orders).toEqual([]);
   });
 
   it('a prior refund derives amount, currency and customer key from the order, and is aged', () => {
@@ -86,7 +86,7 @@ describe('materializeFixtures', () => {
         ],
       },
     });
-    const { priorRefunds, refundedItems, orders } = materializeFixtures(evalCase, NOW);
+    const { priorRefunds, refundedItems, orders } = materializeFixtures(evalCase.fixtures, NOW);
     const sam = customerKeyFor({ email: 'sam@example.com' });
     expect(priorRefunds[0]).toMatchObject({
       id: `${FIXTURE_STAMP}-refund-1`,
@@ -122,7 +122,9 @@ describe('materializeFixtures', () => {
         ],
       },
     });
-    expect(() => materializeFixtures(noOrder, NOW)).toThrow(/priorRefunds\[0\]: no order order-9/);
+    expect(() => materializeFixtures(noOrder.fixtures, NOW)).toThrow(
+      /priorRefunds\[0\]: no order order-9/,
+    );
     const noLine = parseEvalCase({
       ...base,
       fixtures: {
@@ -137,6 +139,8 @@ describe('materializeFixtures', () => {
         ],
       },
     });
-    expect(() => materializeFixtures(noLine, NOW)).toThrow(/has no line order-1005-line-9/);
+    expect(() => materializeFixtures(noLine.fixtures, NOW)).toThrow(
+      /has no line order-1005-line-9/,
+    );
   });
 });

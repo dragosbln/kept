@@ -23,29 +23,9 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import {
-  configFromEnv,
-  createAgentService,
-  type AgentServiceConfig,
-} from '../apps/agent/src/handler.ts';
-import {
-  DemoBackend,
-  InMemoryAuditLog,
-  InMemoryConversationStore,
-  InMemoryRefundLedger,
-  LangfuseExporter,
-  PolicyEngine,
-  stubRetrievalService,
-} from '../packages/core/src/index.ts';
-import type {
-  CompletedTrace,
-  IssueRefundParams,
-  IssueRefundResponse,
-  Order,
-  OrderBackend,
-  TraceExporter,
-  TurnOutcome,
-} from '../packages/core/src/index.ts';
+import { configFromEnv } from '../apps/agent/src/handler.ts';
+import { LangfuseExporter } from '../packages/core/src/index.ts';
+import type { CompletedTrace, TurnOutcome } from '../packages/core/src/index.ts';
 import {
   FAULT_TOGGLES,
   exitCodeFor,
@@ -57,105 +37,16 @@ import {
   loadQuarantine,
   runSuite,
 } from '../packages/evals/src/index.ts';
-import type {
-  AgentFactory,
-  BackendFaults,
-  FaultToggle,
-  RunHandle,
-  RunOutcome,
-} from '../packages/evals/src/index.ts';
+import type { FaultToggle, RunOutcome } from '../packages/evals/src/index.ts';
+import { createFactory } from './agent-factory.ts';
 
 const REPO_ROOT = path.join(import.meta.dirname, '..');
 
-// --- The world, host side ----------------------------------------------------------
+// The factory that builds a fresh world per run lives in agent-factory.ts,
+// shared with `pnpm simulate`.
 
 /** Every trace of every run, by id: what --transcript replays for a run after the report. */
 const traceStore = new Map<string, CompletedTrace>();
-
-/** Keeps every completed trace in memory for the runner and forwards it to Langfuse when there is one. */
-class CollectingExporter implements TraceExporter {
-  readonly traces: CompletedTrace[] = [];
-
-  constructor(private readonly downstream: TraceExporter | undefined) {}
-
-  export(trace: CompletedTrace): void {
-    this.traces.push(trace);
-    traceStore.set(trace.id, trace);
-    this.downstream?.export(trace);
-  }
-
-  flush(): Promise<void> {
-    return this.downstream?.flush() ?? Promise.resolve();
-  }
-}
-
-/**
- * The platform faults a case declares, as a wrapper over the demo backend:
- * an unknown is "the request went out, no answer came back", which is what
- * the tool's third zone must record without deciding on the error type.
- */
-class FaultyBackend implements OrderBackend {
-  constructor(
-    private readonly inner: OrderBackend,
-    private readonly faults: BackendFaults,
-  ) {}
-
-  findOrder(orderId: string): Promise<Order | null> {
-    return this.inner.findOrder(orderId);
-  }
-
-  async issueRefund(key: string, params: IssueRefundParams): Promise<IssueRefundResponse> {
-    switch (this.faults.issueRefund) {
-      case 'unknown':
-        return { status: 'unknown', errorType: 'platform_unreachable' };
-      case 'failed':
-        return { status: 'failed', errorType: '_OTHER' };
-      default:
-        return this.inner.issueRefund(key, params);
-    }
-  }
-}
-
-/**
- * A fresh world per run: the case's orders and prior refunds, the case
- * clock behind every clock reader, the declared caps in the engine, and a
- * collecting exporter so the runner reads traces off memory.
- */
-function createFactory(
-  config: AgentServiceConfig,
-  langfuse: TraceExporter | undefined,
-): AgentFactory {
-  return async function factory(world): Promise<RunHandle> {
-    const now = (): number => world.clock.now();
-    const collector = new CollectingExporter(langfuse);
-    const backend = new FaultyBackend(
-      new DemoBackend([...world.orders], structuredClone(world.refundedItems), now),
-      world.backend,
-    );
-    const ledger = new InMemoryRefundLedger([...world.priorRefunds], now);
-    const policyEngine = new PolicyEngine(world.policy, { now, faultToggles: world.faultToggles });
-    // An empty knowledge base is a service over no rows: every search is a
-    // no_match, the host's policy-search-off path without the boot check.
-    const retrieval =
-      world.evalCase.fixtures.knowledgeBase === 'empty'
-        ? { retrieval: stubRetrievalService() }
-        : {};
-    const agent = await createAgentService(
-      { ...config, storeId: world.evalCase.storeId, faultToggles: world.faultToggles },
-      {
-        backend,
-        ledger,
-        policyEngine,
-        exporter: collector,
-        store: new InMemoryConversationStore(),
-        auditLog: new InMemoryAuditLog(),
-        now,
-        ...retrieval,
-      },
-    );
-    return { agent, traces: collector.traces, ledger, effectivePolicy: policyEngine.config };
-  };
-}
 
 // --- Transcripts -------------------------------------------------------------------
 // A red is readable without the Langfuse round trip: each turn's customer
@@ -385,10 +276,11 @@ async function main(): Promise<void> {
     `evals: ${cases.length} case(s) × ${runs} run(s) · ${config.provider} ${config.model} · prompt ${config.promptVersion} · toggles ${faultToggles.length ? faultToggles.join(', ') : 'none'}${langfuse ? '' : ' · traces in memory only'}\n`,
   );
 
-  const report = await runSuite(cases, quarantine, createFactory(config, langfuse), {
-    runs,
-    faultToggles,
+  const factory = createFactory(config, {
+    ...(langfuse ? { downstream: langfuse } : {}),
+    onTrace: (trace) => traceStore.set(trace.id, trace),
   });
+  const report = await runSuite(cases, quarantine, factory, { runs, faultToggles });
   await langfuse?.flush();
 
   console.log(formatSuiteReport(report, cases, { gating: faultToggles.length === 0 }));

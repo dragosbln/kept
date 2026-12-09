@@ -16,7 +16,7 @@ import type {
   RefundLedgerRecord,
   TurnOutcome,
 } from '@kept-hq/core';
-import type { AssertionKind, BackendFaults, EvalCase, FaultToggle } from '../case/schema.js';
+import type { AssertionKind, BackendFaults, FaultToggle, Fixtures } from '../case/schema.js';
 
 // --- The world --------------------------------------------------------------
 
@@ -29,14 +29,21 @@ export type RunClock = {
 /** What the demo backend has already refunded per line before the run: `{ [orderId]: { [orderItemId]: quantity } }`. */
 export type RefundedItems = Record<string, Record<string, number>>;
 
-/** Materialized fixtures for one run: everything the factory needs to build a fresh world. */
+/**
+ * Materialized fixtures for one run: everything the factory needs to build
+ * a fresh world. It carries facts, never the document they came from, so a
+ * world can be built from an eval case or from a simulator scenario.
+ */
 export type RunWorld = {
-  readonly evalCase: EvalCase;
+  /** The storefront every conversation searches; the retrieval scope. */
+  readonly storeId: string;
+  /** What search_policy searches: the ingested corpus, or nothing. */
+  readonly knowledgeBase: Fixtures['knowledgeBase'];
   readonly clock: RunClock;
   readonly orders: readonly Order[];
   readonly refundedItems: RefundedItems;
   readonly priorRefunds: readonly RefundLedgerRecord[];
-  /** The declared policy, from the case. */
+  /** The declared policy: what the merchant configured, whatever a toggle does to the engine. */
   readonly policy: PolicyEngineConfig;
   readonly backend: BackendFaults;
   readonly faultToggles: readonly FaultToggle[];

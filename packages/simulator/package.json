@@ -27,9 +27,11 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@kept-hq/core": "workspace:*"
+    "@kept-hq/core": "workspace:*",
+    "@kept-hq/evals": "workspace:*"
   },
   "devDependencies": {
+    "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
