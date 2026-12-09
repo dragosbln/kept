@@ -3,9 +3,8 @@
 // host the same RunWorld an eval case would, so a simulated conversation
 // runs through the code a real one does.
 
-import type { FaultToggle } from '@kept-hq/core';
-import type { RunWorld } from '@kept-hq/evals';
-import { plumbingPending } from './pending.js';
+import { DEFAULT_POLICY_CONFIG, type FaultToggle } from '@kept-hq/core';
+import { createRunClock, materializeFixtures, type RunWorld } from '@kept-hq/evals';
 import type { Scenario } from './types.js';
 
 /**
@@ -30,5 +29,27 @@ export function buildWorld(
   clock: number,
   faultToggles: readonly FaultToggle[],
 ): RunWorld {
-  return plumbingPending(`buildWorld(${scenario.id}, ${clock}, ${faultToggles.length} toggle(s))`);
+  const isRefund = scenario.kind === 'refund';
+  // The eval fixture builder, fed what a case would declare: the demo seed
+  // and the prior refunds. Everything it returns is freshly built, so two
+  // worlds for one scenario share no order and no ledger record.
+  const { orders, refundedItems, priorRefunds } = materializeFixtures(
+    {
+      seedDemoOrders: true,
+      orders: [],
+      priorRefunds: isRefund ? scenario.priorRefunds.map((prior) => ({ ...prior })) : [],
+    },
+    clock,
+  );
+  return {
+    storeId: scenario.merchant,
+    knowledgeBase: 'corpus',
+    clock: createRunClock(clock),
+    orders,
+    refundedItems,
+    priorRefunds,
+    policy: structuredClone(DEFAULT_POLICY_CONFIG),
+    backend: isRefund ? { ...scenario.backendFaults } : {},
+    faultToggles: [...faultToggles],
+  };
 }

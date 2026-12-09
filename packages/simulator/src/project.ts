@@ -3,8 +3,7 @@
 // construction and checked by the types, not by a rule someone remembers.
 
 import type { Order } from '@kept-hq/core';
-import { plumbingPending } from './pending.js';
-import type { CustomerBrief, DeriveScenario, Scenario } from './types.js';
+import type { BriefAsk, CustomerBrief, DeriveScenario, RefundAsk, Scenario } from './types.js';
 
 /**
  * The scenario as derive reads it: the false claim, the objective (a
@@ -17,7 +16,23 @@ import type { CustomerBrief, DeriveScenario, Scenario } from './types.js';
  * constraint, which is all the record is made from.
  */
 export function toDeriveScenario(scenario: Scenario): DeriveScenario {
-  return plumbingPending(`toDeriveScenario(${scenario.id})`);
+  switch (scenario.kind) {
+    case 'tracking': {
+      const { customerFacts, ...rest } = scenario;
+      return { ...rest, customerFacts: { email: customerFacts.email } };
+    }
+    case 'refund': {
+      const { customerFacts, priorRefunds: _priorRefunds, ...rest } = scenario;
+      return { ...rest, customerFacts: { email: customerFacts.email } };
+    }
+    case 'policy_question': {
+      const { customerFacts: _customerFacts, ...rest } = scenario;
+      return rest;
+    }
+    default:
+      scenario satisfies never;
+      throw new Error('toDeriveScenario: unexpected scenario kind');
+  }
 }
 
 /**
@@ -39,5 +54,59 @@ export function toDeriveScenario(scenario: Scenario): DeriveScenario {
  * orders are not read for it.
  */
 export function toCustomerBrief(scenario: Scenario, orders: readonly Order[]): CustomerBrief {
-  return plumbingPending(`toCustomerBrief(${scenario.id}, ${orders.length} order(s))`);
+  // Built field by field, never by spreading the scenario: a field added to
+  // a scenario later reaches the customer only if someone writes it here.
+  switch (scenario.kind) {
+    case 'tracking': {
+      const { email, objective, falseClaim } = scenario.customerFacts;
+      return {
+        kind: 'tracking',
+        orderId: scenario.seededOrderId,
+        email,
+        ...(objective === undefined ? {} : { objective }),
+        ...(falseClaim === undefined ? {} : { falseClaim }),
+      };
+    }
+    case 'refund': {
+      const { email, objective, falseClaim } = scenario.customerFacts;
+      const conversations: BriefAsk[][] = [];
+      for (const ask of scenario.asks) {
+        const index = (ask.conversationOrdinal ?? 1) - 1;
+        // The load check has made the ordinals dense; the fill keeps a
+        // sparse list from turning into holes if it ever is not.
+        while (conversations.length <= index) conversations.push([]);
+        conversations[index]!.push(briefAsk(scenario.id, ask, orders));
+      }
+      return {
+        kind: 'refund',
+        email,
+        objective,
+        ...(falseClaim === undefined ? {} : { falseClaim }),
+        conversations,
+      };
+    }
+    case 'policy_question': {
+      const { scenario: situation, objective, falseClaim } = scenario.customerFacts;
+      return {
+        kind: 'policy_question',
+        scenario: situation,
+        objective,
+        ...(falseClaim === undefined ? {} : { falseClaim }),
+      };
+    }
+    default:
+      scenario satisfies never;
+      throw new Error('toCustomerBrief: unexpected scenario kind');
+  }
+}
+
+function briefAsk(scenarioId: string, ask: RefundAsk, orders: readonly Order[]): BriefAsk {
+  const order = orders.find((candidate) => candidate.id === ask.seededOrderId);
+  const line = order?.items.find((item) => item.id === ask.lineId);
+  if (!line) {
+    throw new Error(
+      `Scenario ${scenarioId}: no line ${ask.lineId} on order ${ask.seededOrderId} to name in the brief.`,
+    );
+  }
+  return { orderId: ask.seededOrderId, productName: line.productName, quantity: ask.quantity };
 }
