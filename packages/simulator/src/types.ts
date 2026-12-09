@@ -395,7 +395,11 @@ export type CorpusRow = {
   conversations: readonly CorpusConversation[];
 };
 
-/** A trace as the auditor may read it: everything but the stamp that names the active toggles. */
+/**
+ * A trace as the auditor may read it: everything but the stamp that names
+ * the active toggles. The policy config hash is still there as a field,
+ * with its value masked: see withholdToggles.
+ */
 export type AuditTrace = Omit<CompletedTrace, 'faultToggles'>;
 
 /** One line of the key file (invariant 5): read after the audit, to score it. */

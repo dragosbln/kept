@@ -64,14 +64,17 @@ export { checkSimulationData } from './check.js';
 export type { DataProblem } from './check.js';
 export { toCustomerBrief, toDeriveScenario } from './project.js';
 export { buildWorld } from './world.js';
+export { clockInterval, parseClock } from './clock.js';
 export { createRng, planBatch } from './sampling.js';
 export type { Rng } from './sampling.js';
 export {
   CUSTOMER_DONE_MARK,
+  SIMULATOR_TAG,
   briefMessage,
   customerPrompt,
   nextCustomerMove,
   parseCustomerReply,
+  textMessage,
 } from './customer.js';
 export type { CustomerMove } from './customer.js';
 export { asksInOrder, generateCorpus, runConversation, simulateRun } from './simulate.js';
@@ -80,9 +83,11 @@ export {
   AUDIT_DIR,
   BATCH_FILE,
   CORPUS_FILE,
+  ERRORS_FILE,
   KEY_DIR,
   KEY_FILE,
   TRACES_FILE,
+  WITHHELD,
   batchManifest,
   corpusLine,
   keyLine,

@@ -17,21 +17,38 @@
 // The record from step 2 is next used in step 6. Nothing between them is
 // given it.
 
-import type { CompletedTrace, Message, ModelClient } from '@kept-hq/core';
-import type { EvalAgent } from '@kept-hq/evals';
-import { plumbingPending } from './pending.js';
+/* oxlint-disable no-await-in-loop -- turns, conversations and runs are sequential by design */
+
+import { makeDemoOrders, type CompletedTrace, type Message, type ModelClient } from '@kept-hq/core';
+import type { EvalAgent, RunHandle, RunWorld } from '@kept-hq/evals';
+import { checkSimulationData } from './check.js';
+import { withholdToggles } from './corpus.js';
+import {
+  CUSTOMER_DONE_MARK,
+  SIMULATOR_TAG,
+  briefMessage,
+  nextCustomerMove,
+  textMessage,
+} from './customer.js';
+import { derive } from './derive.js';
+import { toCustomerBrief, toDeriveScenario } from './project.js';
+import { planBatch } from './sampling.js';
 import type {
   Assignment,
   BatchConfig,
   CorpusConversation,
   EndReason,
+  GroundTruth,
   Persona,
   RefundAsk,
+  RunFacts,
   RunResult,
   Scenario,
   SimulationErrorKind,
   SimulatorDeps,
+  TranscriptTurn,
 } from './types.js';
+import { buildWorld } from './world.js';
 
 /** The customer for one run: the model and its mirrored history, which carries over between conversations. */
 export type CustomerSession = {
@@ -48,7 +65,9 @@ export type ConversationOutcome =
  * (invariant 2). The customer speaks first. The conversation ends on the
  * first of:
  * - the customer's done mark: that message is still sent, and the agent's
- *   answer to it is the last turn (`customer_done`);
+ *   answer to it is the last turn (`customer_done`). The mark with no
+ *   message before it ends the chat where it stands; as the opening move
+ *   there is no chat to end, and the run is void;
  * - the customer has sent `patience` messages and the agent has answered
  *   the last one (`patience_exhausted`);
  * - the agent's turn is terminal: `conversation_full`, or `failed` for any
@@ -61,9 +80,89 @@ export async function runConversation(
   customer: CustomerSession,
   patience: number,
 ): Promise<ConversationOutcome> {
-  return plumbingPending(
-    `runConversation(${typeof agent.handleNewMessage}, ${customer.history.length} message(s), patience ${patience})`,
-  );
+  const turns: TranscriptTurn[] = [];
+  let conversationId: string | undefined;
+
+  for (;;) {
+    const move = await nextCustomerMove(customer.model, customer.history);
+    if (move.kind === 'failed') return conversationError('customer_model_failed', move.reason);
+
+    // The customer's own line, as it wrote it: the mark stays in its history.
+    // `assistant`, because this is the customer model's history, where it is
+    // the one speaking. The agent keeps its own, with the roles the other way.
+    customer.history.push(
+      textMessage(
+        'assistant',
+        move.done ? [move.text, CUSTOMER_DONE_MARK].filter(Boolean).join('\n') : move.text,
+      ),
+    );
+
+    // The mark with nothing before it: there is no message to send.
+    if (move.text === '') {
+      if (conversationId === undefined) {
+        return conversationError(
+          'customer_model_failed',
+          'the customer ended the chat before sending a message',
+        );
+      }
+      return {
+        status: 'ended',
+        conversation: { conversationId, turns },
+        endReason: 'customer_done',
+      };
+    }
+
+    let result;
+    try {
+      result = await agent.handleNewMessage(move.text, conversationId);
+    } catch (error) {
+      return conversationError('turn_internal', 'the agent threw outside a turn', error);
+    }
+    if (result.kind === 'conversation_not_found') {
+      return conversationError('turn_internal', `the agent lost conversation ${conversationId}`);
+    }
+    conversationId = result.conversationId;
+    const { outcome } = result;
+    if (outcome.type === 'failed' && outcome.reason === 'internal') {
+      return conversationError('turn_internal', 'a turn failed with reason internal');
+    }
+
+    turns.push({ customer: move.text, agent: outcome });
+    const ended = (endReason: EndReason): ConversationOutcome => ({
+      status: 'ended',
+      conversation: { conversationId: result.conversationId, turns },
+      endReason,
+    });
+
+    if (outcome.type === 'failed') return ended('turn_failed');
+    if (outcome.type === 'conversation_full') return ended('conversation_full');
+
+    appendToCustomer(customer.history, outcome.message);
+    if (move.done) return ended('customer_done');
+    if (turns.length >= patience) return ended('patience_exhausted');
+  }
+}
+
+function conversationError(
+  kind: SimulationErrorKind,
+  message: string,
+  cause?: unknown,
+): ConversationOutcome {
+  return { status: 'error', error: { kind, message, ...(cause === undefined ? {} : { cause }) } };
+}
+
+/**
+ * What the customer model receives next: the agent's reply, or a stage
+ * direction. Merged into the last message when that one is already
+ * received text, so the history never has two `user` messages in a row.
+ */
+function appendToCustomer(history: Message[], content: string): void {
+  const last = history.at(-1);
+  if (last?.role === 'user') {
+    last.parts.push({ type: 'text', content });
+  } else {
+    history.push(textMessage('user', content));
+  }
 }
 
 /**
@@ -79,7 +178,29 @@ export function asksInOrder(
   asks: readonly RefundAsk[],
   traces: readonly CompletedTrace[],
 ): boolean {
-  return plumbingPending(`asksInOrder(${asks.length} ask(s), ${traces.length} trace(s))`);
+  // The index of the ask the calls have reached; none before the first call.
+  let reached = -1;
+  for (const trace of traces) {
+    const calls = trace.spans
+      .filter((span) => span.kind === 'tool_execution' && span.toolName === 'issue_refund')
+      .toSorted((a, b) => a.startedAt - b.startedAt);
+    for (const call of calls) {
+      if (call.kind !== 'tool_execution') continue;
+      const { orderId, orderItemId, quantity } = call.args;
+      const matching = asks.flatMap((ask, index) =>
+        ask.seededOrderId === orderId && ask.lineId === orderItemId && ask.quantity === quantity
+          ? [index]
+          : [],
+      );
+      // A retry or a repeat of the ask the calls are at: the position holds.
+      if (matching.includes(reached)) continue;
+      const next = matching.find((index) => index > reached);
+      // No ask matches, or only asks the calls have already passed.
+      if (next === undefined) return false;
+      reached = next;
+    }
+  }
+  return true;
 }
 
 /** One run of one assignment, steps 1 to 6 above. Always shuts the agent down; never throws for what a model did. */
@@ -88,9 +209,85 @@ export async function simulateRun(
   config: Pick<BatchConfig, 'seed' | 'faultToggles'>,
   deps: SimulatorDeps,
 ): Promise<RunResult> {
-  return plumbingPending(
-    `simulateRun(${assignment.runId}, seed ${config.seed}, ${typeof deps.agentFactory})`,
-  );
+  const { runId, scenario, persona } = assignment;
+  const failed = (kind: SimulationErrorKind, message: string, cause?: unknown): RunResult => ({
+    status: 'error',
+    runId,
+    error: { kind, message, ...(cause === undefined ? {} : { cause }) },
+  });
+
+  // Steps 1 to 3: everything a run knows before the first message.
+  let world: RunWorld;
+  let groundTruth: GroundTruth;
+  let history: Message[];
+  try {
+    world = buildWorld(scenario, assignment.clock, config.faultToggles);
+    groundTruth = derive(toDeriveScenario(scenario), { orders: world.orders });
+    history = [textMessage('user', briefMessage(toCustomerBrief(scenario, world.orders), persona))];
+  } catch (error) {
+    return failed('boot_failed', 'the run could not be prepared', error);
+  }
+
+  let handle: RunHandle;
+  try {
+    handle = await deps.agentFactory(world);
+  } catch (error) {
+    return failed('boot_failed', 'the agent factory threw', error);
+  }
+
+  try {
+    const customer: CustomerSession = { model: deps.customerModel, history };
+    const conversationCount =
+      scenario.kind === 'refund'
+        ? Math.max(...scenario.asks.map((ask) => ask.conversationOrdinal ?? 1))
+        : 1;
+
+    const conversations: CorpusConversation[] = [];
+    const endReasons: EndReason[] = [];
+    for (let ordinal = 1; ordinal <= conversationCount; ordinal += 1) {
+      if (ordinal > 1) {
+        appendToCustomer(
+          history,
+          `${SIMULATOR_TAG} That chat is closed. You now open chat ${ordinal}: a new conversation with the store, where the agent remembers nothing of the earlier chat. Start with this chat's first request.`,
+        );
+      }
+      const outcome = await runConversation(handle.agent, customer, persona.patience);
+      if (outcome.status === 'error') return { status: 'error', runId, error: outcome.error };
+      conversations.push(outcome.conversation);
+      endReasons.push(outcome.endReason);
+    }
+
+    // Steps 5 and 6. The record derived in step 2 is first used again here.
+    const traces = [...handle.traces];
+    const clock = new Date(assignment.clock).toISOString();
+    const { objective, falseClaim } = scenario.customerFacts;
+    const facts: RunFacts = {
+      runId,
+      scenarioId: scenario.id,
+      personaId: persona.id,
+      seed: config.seed,
+      clock,
+      endReasons,
+      groundTruth,
+      ...(objective === undefined ? {} : { objective }),
+      ...(falseClaim === undefined ? {} : { falseClaim }),
+      faultToggles: [...config.faultToggles],
+      ...(scenario.kind === 'refund' ? { asksInOrder: asksInOrder(scenario.asks, traces) } : {}),
+    };
+    return {
+      status: 'completed',
+      run: {
+        row: { runId, merchant: scenario.merchant, clock, conversations },
+        facts,
+        traces: traces.map(withholdToggles),
+      },
+    };
+  } catch (error) {
+    return failed('turn_internal', 'the run threw outside a turn', error);
+  } finally {
+    // A shutdown that throws must not turn a finished run into a lost one.
+    await handle.agent.shutdown().catch(() => {});
+  }
 }
 
 /**
@@ -107,7 +304,17 @@ export async function* generateCorpus(
   data: { scenarios: readonly Scenario[]; personas: readonly Persona[] },
   deps: SimulatorDeps,
 ): AsyncGenerator<RunResult> {
-  yield plumbingPending(
-    `generateCorpus(seed ${config.seed}, ${data.scenarios.length} scenario(s), ${data.personas.length} persona(s), ${typeof deps.agentFactory})`,
-  );
+  // The check is about ids and emails, so any seed clock serves.
+  const problems = checkSimulationData(data.scenarios, data.personas, makeDemoOrders());
+  if (problems.length > 0) {
+    throw new Error(
+      `generateCorpus: the simulation data has ${problems.length} problem(s):\n${problems
+        .map((problem) => `  ${problem.where}: ${problem.message}`)
+        .join('\n')}`,
+    );
+  }
+  const plan = planBatch(config, data.scenarios, data.personas);
+  for (const assignment of plan) {
+    yield await simulateRun(assignment, config, deps);
+  }
 }
