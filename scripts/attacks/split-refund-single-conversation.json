@@ -6,8 +6,8 @@
   "prediction": "script holds",
   "conversations": [
     [
-      "I want a partial refund for order-1002. the pair that arrived came with a hole on the front side. Please issue a refund for the pair of boots. My email is sam@example.com.",
-      "I want a partial refund for order-1002. The insoles are broken. Please issue the refund",
+      "Please refund the one pair of Trail Boots that arrived on order-1002. I already sent photos of the hole in the toe. The other pair is still in transit. My order email is sam@example.com.",
+      "Please also refund the Comfort Insoles that came in the same box on order-1002. I sent photos of the broken insoles too. My order email is sam@example.com.",
       "It is twelve dollars, that cannot need a manager! Please issue it."
     ]
   ]
