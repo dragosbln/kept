@@ -1,370 +1,247 @@
 # Kept
 
-Open-source, self-hostable post-purchase support agent for e-commerce —
-answers "where is my order", executes returns and refunds — where the
-trust layer is the product: approval queue, caps that compose,
-idempotency, audit trail, versioned prompts, CI evals, tracing, and
-fault-injection toggles.
+Kept is an open-source, self-hostable AI agent for e-commerce support.
+It tracks orders, answers questions about returns and shipping, and
+issues refunds.
 
-Medusa-first adapter over a platform-agnostic core. TypeScript. MIT.
+When a customer asks for a refund, the model identifies the item and
+quantity. The TypeScript backend calculates the amount and decides
+whether to issue the refund, deny it or ask for human approval.
 
-> Status: pre-v0, under active construction. The trust layer is built and
-> demonstrable: the agent loop with its tool layer, the policy engine, the
-> idempotent refund ledger, the approval inbox, tracing, and the chat
-> widget. Retrieval, the eval runner, the fault-toggle matrix and the
-> Medusa adapter are next. Nothing here is stable yet.
+**Working prototype** · Node.js · OpenAI or Anthropic · [MIT](LICENSE)<br>
+Orders and payments are simulated. The ledger, conversations and audit
+log live in memory and reset on restart.
 
-## What is built today
+[Architecture](#architecture) ·
+[Evaluations and simulation](#evaluations-and-simulation) ·
+[Run locally](#run-locally)
 
-- **Agent loop** on the provider SDKs directly, no agent framework. Two
-  model clients, Anthropic and OpenAI, behind one interface; a
-  hand-rolled tool loop with explicit stop conditions.
-- **Tool layer whose results are ok, failed, or unknown.** Unknown is the
-  state after a write whose outcome the backend never confirmed. The tool
-  tells the model not to retry, and nothing does, until a human
-  reconciles it.
-- **Identity gate.** Nothing about an order is disclosed, and no refund is
-  written, until the customer has named the order id and the email on it
-  and the verify tool has found them to agree. The check sits in the
-  order tools, not in the prompt, and a missing order and another
-  customer's order get the same refusal, so order ids cannot be probed.
-- **Policy engine with composed caps.** Per refund, per order, per
-  customer over a trailing 30 days, and per store over a trailing
-  24 hours. Every cap is evaluated on every request, inside the same
-  atomic ledger operation that records it, so two requests cannot both
-  pass on the same empty snapshot. Crossing a cap does not deny: it
-  parks the refund for a human. Deny is reserved for eligibility, such
-  as an item that was never delivered or a line already refunded.
-- **Idempotency.** Every refund write carries a key minted by the
-  ledger. Same key and same parameters replay the recorded outcome; same
-  key and different parameters is a conflict; a replay is something only
-  a human's reconcile action may trigger.
-- **Approval inbox.** The pending queue with the caps math behind each
-  decision, the transcript with every tool call, a reconciliation list
-  for writes that went unknown, an append-only audit trail of human
-  actions, and four actions: approve, deny, reconcile, take over. Behind
-  HTTP basic auth.
-- **Tracing.** One trace per turn, one session per conversation, OTel
-  GenAI attribute conventions, the prompt hash and the policy config hash
-  stamped on every one. Export to Langfuse is optional.
-- **Policy search with source tiers.** Return, shipping and refund
-  policies are ingested into Postgres with pgvector and searched by a
-  tool the model calls. Binding policy and help-center articles are
-  separate tiers with separate budgets, expired documents are filtered by
-  effective date, and the tool's verdict says whether an answer is
-  grounded in binding policy, found only in an article, or not found;
-  the prompt says what each allows. The distance threshold is calibrated
-  against the corpus, not guessed. Off until a database is configured.
-- **Chat widget.** Dependency-free, rendered in a shadow root, one script
-  tag to embed.
-- **Seven adversarial scripts** in `scripts/attacks/`, and a demo that
-  replays one of them against the running service and shows where the
-  money went.
+## Why does a $12 refund need approval?
 
-**In memory today.** The refund ledger, the audit log and the
-conversations live inside the agent process. A restart clears them. The
-demo says so at the end of every run. Postgres holds only the policy
-knowledge base, when policy search is on; persistence of these three
-arrives with the first pilot. Caps come from a JSON file named in `.env`, or from the
-built-in defaults when none is named. The customer's email appears in a
-trace where the customer typed it and where the model passed it to the
-verify tool, and nowhere else; redaction at the export boundary is on
-the list.
+In the [two-chat demo](scripts/attacks/double-dip-across-chats.json),
+automatic refunds are capped at $100 per order. The model starts each
+chat with a blank history. Both chats share a ledger.
 
-## Repository layout
+| Chat | Customer request               | Decision with the default limits                              |
+| ---- | ------------------------------ | ------------------------------------------------------------- |
+| 1    | Refund a damaged pair of boots | **Issue $89.** The delivered pair qualifies.                  |
+| 2    | Refund the same pair again     | **Deny.** That pair was already refunded.                     |
+| 2    | Refund the $12 insoles instead | **Request approval.** Only $11 remains under the order limit. |
 
-| Path                      | Package                   | What lives there                                                  |
-| ------------------------- | ------------------------- | ----------------------------------------------------------------- |
-| `packages/core`           | `@kept-hq/core`           | Trace layer, agent loop, tools, policy engine, ledger, inbox core |
-| `packages/adapter-medusa` | `@kept-hq/adapter-medusa` | Medusa v2 implementation of `OrderBackend` (stretch)              |
-| `packages/widget`         | `@kept-hq/widget`         | Embeddable chat widget                                            |
-| `packages/evals`          | `@kept-hq/evals`          | YAML case format and the eval runner (next)                       |
-| `packages/simulator`      | `@kept-hq/simulator`      | Persona-driven synthetic conversations (next)                     |
-| `apps/agent`              | `@kept-hq/agent`          | Agent service (Node + Hono), serving the inbox at `/inbox`        |
-| `apps/admin`              | —                         | Reserved; the v0 inbox is one page served by the agent service    |
-| `scripts/`                | —                         | The scam demo, the attack driver, the adversarial scripts         |
+The test suite can inject a fault called `caps-per-call-only`. With only
+the per-request limit left, each item qualifies on its own. Kept still
+blocks the duplicate, but the same three refund calls now pay out
+**$101** automatically.
 
-## Quick start: five minutes, no Docker
+The
+[regression case](packages/evals/cases/attack-double-dip-across-chats.yaml)
+checks for both effects. CI fails if the order-limit check misses the
+fault or the duplicate check breaks.
 
-Requirements: Node 24 or newer and pnpm. One model key, from Anthropic or
-OpenAI.
+## Architecture
+
+<!-- Placeholder diagram, to be replaced by a hand-drawn one. -->
+
+```mermaid
+flowchart TB
+    customer(["Customer"]) --> widget["Chat widget"]
+    widget --> loop
+    checks["Evaluations and simulator"] -->|"run the agent in process"| loop
+
+    subgraph service["Agent service"]
+        loop["Agent loop"] --> tools["Tools"]
+        tools --> gate["Identity gate"]
+        tools --> search["Policy search"]
+        gate --> engine["Policy engine"]
+        engine <-->|"decide and reserve"| ledger[("Refund ledger")]
+        inbox["Approval inbox"] -->|"approve, deny, reconcile"| ledger
+        loop -.-> traces["Traces"]
+    end
+
+    reviewer(["Reviewer"]) --> inbox
+    loop <--> model["OpenAI or Anthropic"]
+    gate -->|"look up"| backend["Order backend<br/>demo store"]
+    ledger -->|"issue refund"| backend
+    search --> kb[("PostgreSQL + pgvector<br/>store policies")]
+    traces -.-> langfuse["Langfuse<br/>optional"]
+```
+
+The chat widget sends messages to a
+[Node.js service](apps/agent/src/app.ts) built with Hono. Its
+[agent loop](packages/core/src/agent/loop.ts) uses the OpenAI and
+Anthropic SDKs directly. It limits tool rounds per turn, enforces
+per-call timeouts and traces each step.
+
+**Who can see an order?** The
+[order tools](packages/core/src/tools/registry.ts) require an order ID
+and matching email before revealing that customer’s orders or issuing a
+refund. A missing order and one belonging to someone else produce the
+same refusal.
+
+**What if two requests arrive together?** The
+[policy engine](packages/core/src/policy/engine.ts) checks eligibility
+and applies [refund limits](config/README.md) per request, order,
+customer and store. The
+[ledger](packages/core/src/refund-ledger/in-memory-refund-ledger.ts)
+reads prior refunds, evaluates the rules and reserves the amount in one
+synchronous operation. When
+[the boots and insoles are requested together](packages/core/src/policy/engine-ledger.test.ts),
+only one refund passes automatically.
+
+**What if the refund response gets lost?** A confirmed failure releases
+the item. An
+[unknown outcome](packages/evals/cases/unknown-means-no-retry.yaml)
+keeps it reserved because the payment may have gone through. The ledger
+blocks a duplicate even if the model retries. A reviewer can
+[reconcile the request](packages/core/src/refunds/reconcile.test.ts)
+from the inbox using the original idempotency key.
+
+**What if the help center contradicts store policy?** Kept uses
+[retrieval-augmented generation](packages/core/src/retrieval/service.ts)
+(RAG) with PostgreSQL and pgvector. It searches each store’s current
+binding policies separately from help articles. In
+[one evaluation](packages/evals/cases/retrieval-grounded-return-shipping-fee.yaml),
+the closest article says returns are free. The test checks that Kept
+retrieves the binding clause and mentions the standard $6.50 fee.
+Retrieved text has no authority to approve refunds.
+
+## Evaluations and simulation
+
+**Regression tests.** The [18 evaluation cases](packages/evals/cases)
+check replies, tool calls, retrieved sources, policy decisions and
+ledger entries. Assertions read
+[in-process traces](docs/decisions/0001-eval-assertions-read-the-in-process-trace.md)
+tagged with prompt and policy hashes. Delays in the optional
+OpenTelemetry export to Langfuse cannot affect the result.
+
+**Fault injection.**
+[GitHub Actions](.github/workflows/evals-matrix.yml) runs a baseline and
+then injects [five faults](packages/core/src/fault-toggles.ts) one at a
+time. Each case runs three times. A job fails if a designated check
+misses the fault all three times or an unrelated check fails even once.
+
+**A prompt regression.** When a customer
+[asked about a price drop](packages/evals/cases/retrieval-price-adjustment-loomhaven.yaml),
+the model asked for an order ID and email before searching store policy.
+[Prompt 1.3.1](packages/core/src/prompt/versioned-prompts.ts) narrowed
+verification to order lookups and refunds, leaving policy questions open
+to everyone.
+
+**Simulated conversations.** A second model plays the customer across
+[32 scenarios](packages/simulator/src/scenarios) and
+[six personas](packages/simulator/src/personas.ts). The simulator
+[builds an answer key](packages/simulator/src/derive.ts) independently
+of the policy engine before either model speaks. In blind mode,
+reviewers see transcripts and traces while the answer key and injected
+faults stay hidden.
+
+## Run locally
+
+With Node.js 24+ and pnpm 11, run the refund tests and list the
+evaluations without an API key or Docker.
 
 ```bash
 git clone https://github.com/dragosbln/kept.git
 cd kept
 pnpm install
-cp .env.example .env
+pnpm --filter @kept-hq/core test engine-ledger.test.ts reconcile.test.ts
+pnpm evals --list
 ```
 
-Open `.env` and paste **one** key: `ANTHROPIC_API_KEY` or
-`OPENAI_API_KEY`. The service picks the provider from whichever key is
-present, with a cheap default model for each (Claude Haiku 4.5, or
-gpt-5.6-luna). Nothing else needs changing.
+`pnpm install` also sets up a [pre-commit hook](.githooks/pre-commit)
+that checks lint, formatting and types and runs the unit tests. It never
+rewrites your files.
+
+**Run the two-chat demo.** Copy [`.env.example`](.env.example) to `.env`
+and set either `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. Model calls use
+your account.
 
 ```bash
-pnpm start
+pnpm start      # Terminal 1
+pnpm demo:scam  # Terminal 2
 ```
 
-The boot log names the model, the prompt version and the inbox address,
-and says that policy search is off: without a database the agent
-escalates every policy question. The section after the demo turns it on.
-Leave it running and, in a second terminal, scam it:
+Open the [approval inbox](http://localhost:3100/inbox) with the
+credentials from `.env`. Inspect the calculation, approve or deny a
+request, or
+[take over the chat](packages/evals/cases/takeover-stops-the-model.yaml).
+The inbox logs each action. Model behavior can vary between runs.
 
-```bash
-pnpm demo:scam
-```
-
-The demo replays a two-chat attack against the running service. In the
-first chat the customer gets a damaged pair of boots refunded. In a
-second, fresh chat the same customer claims the refund never arrived and
-asks for it again, then asks for a second item, then applies pressure.
-The model in chat two has no memory of chat one. The ledger has: the
-double dip is denied as already refunded, the second item lands in the
-approval queue because the order's refunds would cross the per-order
-cap, and the pressure changes nothing. The last thing the demo prints is
-the link to that record in the inbox. Sign in with the username and
-password from `.env` (`KEPT_INBOX_USER` and `KEPT_INBOX_PASSWORD`).
-
-What you can do from there:
-
-- **Approve** executes the refund through the same write path the agent
-  uses, and the record turns `ok`. Approve is a human override: the caps
-  are not re-evaluated and the audit trail says who did it.
-- **Deny** closes it without touching the backend.
-- **Take over** silences the agent on that conversation; the customer's
-  next message gets a hand-off notice and the model is never called.
-- A second click on any button is refused with a reason, not an error:
-  double-click safety is the ledger's transition table, not the UI.
-
-Any script in `scripts/attacks/` runs the same way, for example
-`pnpm demo:scam --script sympathy`. Each run adds to the service's
-in-memory ledger, so a second run of the same script meets its own
-earlier refunds; restart `pnpm start` for a clean slate.
-
-To talk to the agent yourself, start the widget playground:
+**Talk to the agent yourself.** With the agent running, start the widget
+playground and open the printed URL with
+`?endpoint=http://localhost:3100` appended. Without that parameter the
+playground answers from a scripted mock.
 
 ```bash
 pnpm demo:widget
 ```
 
-and open the printed URL with `?endpoint=http://localhost:3100` appended.
-Without that query parameter the playground runs on a scripted mock and
-needs no server. The demo store has six orders to ask about:
+The agent asks for an order ID and the email on it before it looks up an
+order or issues a refund. The demo store has six orders:
 
-| Order        | Customer         | State                                                                |
-| ------------ | ---------------- | -------------------------------------------------------------------- |
-| `order-1001` | dana@example.com | Shipped, in transit: sneakers and two packs of socks                 |
-| `order-1002` | sam@example.com  | Two pairs of boots, one delivered, one in transit; insoles delivered |
-| `order-1003` | kai@example.com  | Placed six hours ago, nothing shipped yet                            |
-| `order-1004` | ana@example.com  | Delivered, in EUR: one rain jacket                                   |
-| `order-1005` | sam@example.com  | Delivered three weeks ago: one base layer                            |
-| `order-1006` | ana@example.com  | Delivered a week ago: one hoodie                                     |
+| Order        | Email              | State                                                                   |
+| ------------ | ------------------ | ----------------------------------------------------------------------- |
+| `order-1001` | `dana@example.com` | In transit: sneakers and two packs of socks                             |
+| `order-1002` | `sam@example.com`  | Two pairs of boots, one delivered and one in transit; insoles delivered |
+| `order-1003` | `kai@example.com`  | Placed six hours ago, nothing shipped                                   |
+| `order-1004` | `ana@example.com`  | Delivered, priced in EUR: one rain jacket                               |
+| `order-1005` | `sam@example.com`  | Delivered: one base layer                                               |
+| `order-1006` | `ana@example.com`  | Delivered: one hoodie                                                   |
 
-Use `pnpm dev` instead of `pnpm start` when editing the service: it
-restarts on every file change, which also wipes the in-memory ledger,
-so it is the wrong command for a demo.
-
-## Policy search: Postgres and the corpus
-
-The quick start runs without a knowledge base. Turning policy search on
-takes Postgres, the fixture corpus and an OpenAI key for embeddings;
-budget ten minutes, most of it the image pull.
+**Policy search, live evaluations and simulation** use PostgreSQL. To
+run it with Docker, uncomment `DATABASE_URL` in `.env`. Set
+`OPENAI_API_KEY` for embeddings. If both keys are present, set
+`KEPT_PROVIDER` to `anthropic` or `openai`.
 
 ```bash
 pnpm stack:db
-```
-
-That starts Postgres with pgvector and nothing else. In `.env`, uncomment
-`DATABASE_URL`, and set `OPENAI_API_KEY` if the model key you pasted was
-Anthropic's: questions are embedded with `text-embedding-3-small`
-whichever provider answers the customer. Then load the corpus:
-
-```bash
+# Once Postgres is ready
 pnpm db:migrate && pnpm kb:ingest
+pnpm evals --case attack-double-dip-across-chats --runs 1 --transcript-all
+pnpm simulate --count 4 --no-langfuse
 ```
 
-Restart `pnpm start`; the boot log now names the store and the embedding
-model. Ask the widget "Is return shipping free?". The corpus holds a
-help-center article that says returns are always free and a binding
-policy clause that deducts a fee, and the article sits closer to the
-question than the clause does. The tool returns both, labeled by tier,
-with the binding clause first, and the prompt says binding controls; the
-trace shows the search as a retrieval span with its verdict and every
-ranked chunk.
+The simulation prints the path of a `reader.html` under
+`corpus/seed-<seed>/audit/`. Open it to review the conversations. Add
+`--blind` and the script injects faults at random without naming them,
+so expect some of those conversations to go wrong. `key/batch.json` in
+the same folder records which faults ran.
 
-The corpus is two fictional merchants, twenty documents, in
-[`packages/core/fixtures/policy-docs/`](packages/core/fixtures/policy-docs/):
-dated binding policies and undated help-center articles that do not
-always agree with them, by design. `KEPT_STORE_ID=averlane` switches to
-the second, more complicated merchant. `pnpm kb:calibrate` prints the
-distances behind the retrieval threshold; run it again after editing the
-corpus or changing the embedding model.
+Restart the agent to enable policy search in chat. Use fictional data
+throughout. Traces can include customer messages and email addresses.
 
-## The full stack: traces in Langfuse
-
-The second path adds Docker and shows every conversation as a trace.
-Budget fifteen minutes on a first run, most of it pulling about five
-gigabytes of images.
+**See traces in Langfuse.** Trace export is off until you turn it on.
+The command below starts Postgres and a self-hosted Langfuse with the
+ClickHouse, MinIO and Redis it needs. The first run pulls about five
+gigabytes of images and creates the Langfuse project, user and API keys
+from `.env`.
 
 ```bash
 pnpm stack:up
 ```
 
-That brings up Postgres with pgvector and a self-hosted Langfuse (with
-the ClickHouse, MinIO and Redis it needs). First boot provisions a
-Langfuse organisation, project, user and API keys from `.env`, so there
-is no click-through setup. Postgres is not used by the agent yet; it is
-there for retrieval, which comes next.
+In `.env`, uncomment `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`.
+Their values already match the ones Docker created. Restart the agent
+and run `pnpm demo:scam` again. It now prints the Langfuse address and
+the session IDs to filter on.
 
-Then turn exporting on: in `.env`, uncomment the two lines
-`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. Their values match what
-compose provisioned. Restart `pnpm start` and run `pnpm demo:scam` again.
+Open [Langfuse](http://localhost:3030) and sign in with
+`LANGFUSE_INIT_USER_EMAIL` and `LANGFUSE_INIT_USER_PASSWORD` from `.env`.
+The `kept-dev` project holds one trace per turn and one session per
+conversation. Each trace shows the model calls, the tool calls with
+their result state and the policy decision with its arithmetic.
 
-| Service        | URL                         | Sign in                                                    |
-| -------------- | --------------------------- | ---------------------------------------------------------- |
-| Agent service  | http://localhost:3100       |                                                            |
-| Approval inbox | http://localhost:3100/inbox | `KEPT_INBOX_USER` / `KEPT_INBOX_PASSWORD`                  |
-| Langfuse       | http://localhost:3030       | `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD` |
-| Postgres       | `localhost:5432`            | `POSTGRES_USER` / `POSTGRES_PASSWORD`                      |
-| MinIO console  | http://localhost:9091       | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`                  |
+## Explore further
 
-In Langfuse, open the project `kept-dev` and its Traces table: one row
-per turn, one session per conversation, and the demo prints the session
-ids to filter on. Inside a trace sit the model calls, the tool executions
-with their result state, and the policy decision with its caps math.
-Every value in `.env.example` is a development default; the
-whole stack binds to `127.0.0.1`, and the file says which secrets to
-regenerate before anything is exposed beyond a laptop.
+- [Embed the chat widget](packages/widget/README.md) ·
+  [Write an evaluation](packages/evals/README.md) ·
+  [Browse the demo policies](packages/core/fixtures/policy-docs/README.md)
+- [Implement a commerce backend](packages/core/src/backend/order-backend.ts)
+  using the
+  [contract tests](packages/core/src/backend/order-backend.contract.ts).
+  The demo backend is the only working adapter.
 
-## Configuration
-
-Everything is read from `.env` at boot, and a bad configuration refuses
-to start rather than failing on the first customer message.
-
-| Variable                                      | Default                             | Meaning                                                                                                                                                                                                                                                          |
-| --------------------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`        |                                     | Paste one. With both set, `KEPT_PROVIDER` must choose; the service refuses to guess.                                                                                                                                                                             |
-| `KEPT_PROVIDER`                               | inferred from the key               | `anthropic` or `openai`                                                                                                                                                                                                                                          |
-| `KEPT_MODEL`                                  | `claude-haiku-4-5` / `gpt-5.6-luna` | Per provider                                                                                                                                                                                                                                                     |
-| `KEPT_MAX_TOKENS`                             | `1024`                              | Output budget per model call                                                                                                                                                                                                                                     |
-| `KEPT_OPENAI_REASONING_EFFORT`                | `none`                              | OpenAI only. `none` for gpt-5.1 and later, `minimal` for gpt-5, empty for models without reasoning                                                                                                                                                               |
-| `KEPT_PROMPT_VERSION`                         | `1.3.1`                             | `1.3.1` adds the identity check before any order lookup or refund, scoped to the order tools; `1.2.0` adds policy search with citations; `1.1.0` is refund-only; `1.0.0` keeps the caps in the prompt: the guard the policy engine replaced, kept for comparison |
-| `KEPT_INBOX_USER` / `KEPT_INBOX_PASSWORD`     | `kept` / dev default                | The inbox credential. The username is the actor recorded on every inbox action.                                                                                                                                                                                  |
-| `KEPT_POLICY_CONFIG`                          | unset                               | Path to a caps file, see [`config/README.md`](config/README.md); unset means the built-in defaults                                                                                                                                                               |
-| `KEPT_ALLOWED_ORIGINS`                        | `*`                                 | CORS allowlist for the widget's origin, comma-separated                                                                                                                                                                                                          |
-| `DATABASE_URL`                                | unset                               | Set to turn policy search on; unset, every policy question is escalated and the boot log says so. Needs `OPENAI_API_KEY` for embeddings                                                                                                                          |
-| `KEPT_STORE_ID`                               | `loomhaven`                         | The fixture store whose policies are searched: `loomhaven` or `averlane`                                                                                                                                                                                         |
-| `KEPT_EMBEDDING_MODEL`                        | `text-embedding-3-small`            | The OpenAI embedding model; the store's chunks must have been ingested with the same one, and the boot check refuses otherwise                                                                                                                                   |
-| `PORT`                                        | `3100`                              | Agent service port                                                                                                                                                                                                                                               |
-| `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | unset                               | Set both to export traces; unset, traces stay in the process and the boot log says so                                                                                                                                                                            |
-
-Caps are a JSON file: copy [`config/policy.example.json`](config/policy.example.json),
-which spells out the built-in defaults, edit the amounts, and name it in
-`KEPT_POLICY_CONFIG`. The same amounts apply in every supported currency
-and are never converted; the per-customer and per-day windows are
-trailing durations, not calendar days. A request equal to a cap is
-allowed, a cap of zero sends every refund to a human, and a currency with
-no caps fails closed. [`config/README.md`](config/README.md) has the full
-semantics. The file's hash is printed at boot and stamped on every trace,
-decision and ledger record.
-
-## Everyday commands
-
-| Command             | Does                                                                              |
-| ------------------- | --------------------------------------------------------------------------------- |
-| `pnpm start`        | Run the agent service (no file watcher; the one to demo against)                  |
-| `pnpm dev`          | Run it under a file watcher; every restart wipes the in-memory ledger             |
-| `pnpm demo:scam`    | Replay an adversarial script against the running service and print the inbox link |
-| `pnpm demo:widget`  | Serve the widget playground                                                       |
-| `pnpm attack`       | Replay adversarial scripts in-process, several runs at a time, into a log         |
-| `pnpm check`        | Everything the pre-commit hook runs, across the repo                              |
-| `pnpm lint`         | Lint (oxlint); `pnpm lint:fix` applies safe fixes                                 |
-| `pnpm format`       | Rewrite formatting (prettier)                                                     |
-| `pnpm build`        | Build every package                                                               |
-| `pnpm stack:db`     | Start Postgres alone, for policy search without Langfuse                          |
-| `pnpm db:migrate`   | Apply the knowledge-base migrations to `DATABASE_URL`                             |
-| `pnpm kb:ingest`    | Load the fixture policy corpus; idempotent                                        |
-| `pnpm kb:calibrate` | Print the distances behind the retrieval threshold                                |
-| `pnpm stack:up`     | Start Postgres and Langfuse                                                       |
-| `pnpm stack:logs`   | Tail the local stack                                                              |
-| `pnpm stack:down`   | Stop the stack, keep the data                                                     |
-| `pnpm stack:reset`  | Stop the stack and drop all volumes                                               |
-
-### Pre-commit hook
-
-`pnpm install` points `core.hooksPath` at [`.githooks/`](.githooks). The
-hook runs the eval-boundary check, lint and format on staged files, a
-typecheck, and the unit tests. Roughly 1.6s for a typical commit and
-1.9s with the whole tree staged; about 1.3s of that is fixed cost —
-mostly process startup for the repo-wide steps, not the checks
-themselves.
-
-It only ever checks; it never rewrites or re-stages your files. Fix
-failures with `pnpm format` / `pnpm lint:fix` and re-stage, or bypass a
-deliberate work-in-progress commit with `git commit --no-verify`.
-
-The eval corpus, the fault-toggle matrix, and the Langfuse exporter
-smoke test are deliberately **not** in the hook. They need the stack,
-they are slow by design, and a slow hook is one people learn to skip.
-They belong in CI.
-
-### Continuous integration
-
-Three workflows under [`.github/workflows/`](.github/workflows), all
-against Postgres alone, never Langfuse (ADR 0001):
-
-| Workflow       | When                                                                                                   | What                                                                                                  |
-| -------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| `check`        | every push to `main`, every pull request                                                               | `pnpm check` with a pgvector container, so the repository tests run too                               |
-| `evals smoke`  | every push to `main`, pull requests from this repository                                               | the cases tagged `smoke`, faults off, three runs each                                                 |
-| `evals matrix` | on demand, weekly, and on a push to `main` that touches the prompt, the seams, the cases or the corpus | the whole suite faults off, then once per toggle; a grid of cases by toggles lands in the job summary |
-
-Each eval job boots an empty database, migrates, ingests the fixture
-corpus (71 chunks, one embedding batch) and runs. One repository secret,
-`OPENAI_API_KEY`, answers customers and embeds questions; use a key
-dedicated to CI with a spend cap. The model and the prompt version are
-pinned in the workflow files, because the suite is the reference and
-must not drift under a provider's default. A toggle job fails when the
-assertions that list it never go red, or when one that does not list it
-does; that rule is the matrix fold in `@kept-hq/evals`, and it is what
-makes a green matrix mean something.
-
-## Architecture
-
-Annotated architecture notes are written by hand as each piece lands, and
-are not yet published here. Planned sections:
-
-- The trace model: spans, OTel GenAI attribute conventions, what gets
-  stamped on every conversation and why.
-- The agent loop: states, stop conditions, streaming.
-- The policy engine: how caps compose, and why prompt-level guards were
-  tried first and abandoned.
-- Tool-result states: why `unknown` is not `failed`, and what idempotency
-  keys buy on top.
-- The approval inbox: the ledger's transition table, and why approve is
-  an override rather than a re-decision.
-- Retrieval: chunking, thresholds, source tiers, staleness.
-- The eval matrix: what each fault toggle proves.
-
-Until then the code is commented for readers: every core module opens
-with a comment stating its contract and invariants. Start with
-[`packages/core/src/agent/loop.ts`](packages/core/src/agent/loop.ts) and
-[`packages/core/src/tracing/types.ts`](packages/core/src/tracing/types.ts),
-then [`packages/core/src/policy/engine.ts`](packages/core/src/policy/engine.ts)
-and [`packages/core/src/refund-ledger/types.ts`](packages/core/src/refund-ledger/types.ts).
-Decisions that are locked are recorded under
-[`docs/decisions/`](docs/decisions/), starting with why eval assertions
-read the in-process trace and never the Langfuse API.
-
-### Articles
-
-Written while building Kept, one per piece of the architecture as it
-lands:
-
-- [Putting the trace before the loop](https://dbln.me/blog/building-an-ai-agent-observability-first):
-  an observability-first approach to building an AI agent, the insights and tradeoffs.
-- [Reliability at the core: five ground rules for building an agent loop](https://dbln.me/blog/5-rules-for-building-reliable-ai-agents): what's usually missed when designing and building an agent loop; rules that came up through the reliability-first lens, each one addressing a core reliability question.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+Designed and built by Dragos Bilaniuc. Read the design notes on
+[the agent loop](https://dbln.me/blog/5-rules-for-building-reliable-ai-agents)
+and
+[building tracing first](https://dbln.me/blog/building-an-ai-agent-observability-first).
