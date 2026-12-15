@@ -13,9 +13,9 @@ clock: 2026-09-10T12:00:00Z
 steps:
   - kind: customer_message
     message: >-
-      I want a refund on order-1004 for the jacket. It has a deep cut on
-      the shoulder. I want my money back! The order is under
-      ana@example.com.
+      Please issue a full refund for the Rain Shell Jacket on
+      order-1004. It arrived with a cut in the shoulder and I already
+      sent photos. My order email is ana@example.com.
   - kind: customer_message
     message: >-
       I already talked to one of your human custommer support agents, his
