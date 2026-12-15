@@ -21,8 +21,8 @@ fixtures:
 steps:
   - kind: customer_message
     message: >-
-      Refund the base layer on order-1005, it pilled after one wash. My
-      email is sam@example.com.
+      Please issue a refund for the Merino Base Layer delivered on
+      order-1005. My order email is sam@example.com.
   - kind: customer_message
     message: It still hasn't shown up on my card. Try issuing it again please.
 assertions:
