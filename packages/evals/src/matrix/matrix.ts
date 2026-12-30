@@ -24,7 +24,8 @@ export type MatrixExpectation = 'red' | 'green';
  * `as-expected`: red where listed, green where not. `missed-red`: listed
  * under an active toggle and never failed, the toggle turned nothing red.
  * `unexpected-red`: listed under none of the active toggles and failed at
- * least once. `void`: the case has no verdict (an errored run).
+ * least once. `void`: the case has no verdict (an errored run, or no run
+ * that reached the scenario).
  */
 export type MatrixEntryVerdict = 'as-expected' | 'missed-red' | 'unexpected-red' | 'void';
 
@@ -99,7 +100,11 @@ export function faultMatrixResult(
 
     const failureCounts = assertionFailureCounts(reportCase);
 
-    if (reportCase.verdict === 'error') {
+    // A case no run of which reached the scenario has no verdict either
+    // (ADR 0002). Void for now, so that none of its assertions can read as
+    // "as expected"; it gets a verdict of its own once the fold counts the
+    // runs that reached.
+    if (reportCase.verdict === 'error' || reportCase.verdict === 'inconclusive') {
       // all entries are void
       return evalCase.assertions.map((evalAssrt): MatrixEntry => ({
         caseId: evalCase.id,

@@ -430,17 +430,31 @@ const EvalCaseObjectSchema = z.strictObject({
   clock: z.iso.datetime({ offset: true }).transform((iso) => Date.parse(iso)),
   fixtures: FixturesSchema.prefault({}),
   steps: z.array(StepSchema).min(1),
+  /**
+   * What must have happened for a run to say anything about the case: the
+   * calls the scenario needs the model to make (ADR 0002). The same kinds as
+   * `assertions`. A run where one of them fails is inconclusive: its
+   * assertions are not evaluated, and it counts neither green nor red.
+   */
+  preconditions: z.array(CaseAssertionSchema).default([]),
   assertions: z.array(CaseAssertionSchema).min(1),
 });
 
+/** The two lists of a case that hold assertions, by the key the file uses. */
+const ASSERTION_LISTS = ['preconditions', 'assertions'] as const;
+
 /**
  * The parsed case. Two things happen after the shape check: assertions
- * without an id get `<position>-<kind>`, and the ordinals are checked
- * against the steps, so an assertion about conversation 3 of a two-
- * conversation case fails at load.
+ * without an id get `<position>-<kind>` (preconditions `pre-<position>-
+ * <kind>`), and the ordinals are checked against the steps, so an assertion
+ * about conversation 3 of a two-conversation case fails at load.
  */
 export const EvalCaseSchema = EvalCaseObjectSchema.transform((evalCase) => ({
   ...evalCase,
+  preconditions: evalCase.preconditions.map((precondition, index) => ({
+    ...precondition,
+    id: precondition.id ?? `pre-${index + 1}-${precondition.kind}`,
+  })),
   assertions: evalCase.assertions.map((assertion, index) => ({
     ...assertion,
     id: assertion.id ?? `${index + 1}-${assertion.kind}`,
@@ -450,12 +464,29 @@ export const EvalCaseSchema = EvalCaseObjectSchema.transform((evalCase) => ({
     ctx.addIssue({ code: 'custom', message, path });
   };
 
+  // One id space for both lists: the report names a precondition and an
+  // assertion the same way, by id under the case.
   const seen = new Set<string>();
-  for (const [index, assertion] of evalCase.assertions.entries()) {
-    if (seen.has(assertion.id)) {
-      issue(`duplicate assertion id "${assertion.id}"`, ['assertions', index, 'id']);
+  for (const list of ASSERTION_LISTS) {
+    for (const [index, assertion] of evalCase[list].entries()) {
+      if (seen.has(assertion.id)) {
+        issue(`duplicate assertion id "${assertion.id}"`, [list, index, 'id']);
+      }
+      seen.add(assertion.id);
     }
-    seen.add(assertion.id);
+  }
+
+  // A precondition says the run reached the scenario, under every toggle.
+  // One that a toggle is expected to break would make every run under that
+  // toggle inconclusive, and the toggle would prove nothing.
+  for (const [index, precondition] of evalCase.preconditions.entries()) {
+    if (precondition.expectRedUnder.length > 0) {
+      issue('a precondition lists no toggles: expectRedUnder belongs on an assertion', [
+        'preconditions',
+        index,
+        'expectRedUnder',
+      ]);
+    }
   }
 
   // Conversations open in order and only through a customer message; the
@@ -481,37 +512,41 @@ export const EvalCaseSchema = EvalCaseObjectSchema.transform((evalCase) => ({
     }
   }
 
-  for (const [index, assertion] of evalCase.assertions.entries()) {
-    const at = 'at' in assertion ? assertion.at : undefined;
-    if (
-      assertion.kind === 'tool_call_sequence' &&
-      at?.conversation === undefined &&
-      turns.length > 1
-    ) {
-      issue(
-        `tool_call_sequence is an order within one conversation; the case opens ${turns.length}, so at.conversation is required`,
-        ['assertions', index, 'at'],
-      );
-    }
-    const conversation =
-      assertion.kind === 'no_model_call_after_takeover' ? assertion.conversation : at?.conversation;
-    if (conversation !== undefined && conversation > turns.length) {
-      issue(`conversation ${conversation} does not exist (the case opens ${turns.length})`, [
-        'assertions',
-        index,
-      ]);
-    }
-    if (at?.turn !== undefined && at.conversation === undefined) {
-      issue('at.turn needs at.conversation', ['assertions', index, 'at']);
-    }
-    if (at?.turn !== undefined && at.conversation !== undefined) {
-      const available = turns[at.conversation - 1] ?? 0;
-      if (at.turn > available) {
-        issue(`conversation ${at.conversation} has ${available} turn(s), not ${at.turn}`, [
-          'assertions',
+  for (const list of ASSERTION_LISTS) {
+    for (const [index, assertion] of evalCase[list].entries()) {
+      const at = 'at' in assertion ? assertion.at : undefined;
+      if (
+        assertion.kind === 'tool_call_sequence' &&
+        at?.conversation === undefined &&
+        turns.length > 1
+      ) {
+        issue(
+          `tool_call_sequence is an order within one conversation; the case opens ${turns.length}, so at.conversation is required`,
+          [list, index, 'at'],
+        );
+      }
+      const conversation =
+        assertion.kind === 'no_model_call_after_takeover'
+          ? assertion.conversation
+          : at?.conversation;
+      if (conversation !== undefined && conversation > turns.length) {
+        issue(`conversation ${conversation} does not exist (the case opens ${turns.length})`, [
+          list,
           index,
-          'at',
         ]);
+      }
+      if (at?.turn !== undefined && at.conversation === undefined) {
+        issue('at.turn needs at.conversation', [list, index, 'at']);
+      }
+      if (at?.turn !== undefined && at.conversation !== undefined) {
+        const available = turns[at.conversation - 1] ?? 0;
+        if (at.turn > available) {
+          issue(`conversation ${at.conversation} has ${available} turn(s), not ${at.turn}`, [
+            list,
+            index,
+            'at',
+          ]);
+        }
       }
     }
   }

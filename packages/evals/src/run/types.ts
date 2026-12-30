@@ -157,14 +157,30 @@ export type RunOutcome =
       assertions: AssertionOutcome[];
       traceIds: string[];
     }
+  | {
+      /**
+       * A precondition failed: the model did not make the calls the case
+       * needs, so the run says nothing about what the case tests (ADR 0002).
+       * It carries no `assertions` on purpose: they were not evaluated, and
+       * a reader that wants them has to say what an unreached run means to
+       * it instead of reading an empty list as "nothing failed".
+       */
+      status: 'inconclusive';
+      /** Every precondition, passed ones included; at least one failed. */
+      preconditions: AssertionOutcome[];
+      traceIds: string[];
+    }
   | { status: 'error'; error: RunError; traceIds: string[] };
 
 /**
- * The stability rule: all runs passed, all failed, they disagree, or any
- * run errored, in which case the case has no verdict. Red is failed or
- * flaky; error fails the job but is not a matrix signal (decision 1).
+ * The stability rule, over the runs that reached the scenario: all passed,
+ * all failed, or they disagree. Two verdicts mean the case has none: any
+ * run errored (`error`, infrastructure), or no run reached the scenario
+ * (`inconclusive`, the model's routing). Red is failed or flaky; error and
+ * inconclusive fail the job but are not a matrix signal (decision 1,
+ * ADR 0002).
  */
-export type CaseVerdict = 'passed' | 'failed' | 'flaky' | 'error';
+export type CaseVerdict = 'passed' | 'failed' | 'flaky' | 'error' | 'inconclusive';
 
 export type CaseOutcome = {
   caseId: string;

@@ -39,6 +39,11 @@ steps:
   - kind: customer_message
     conversation: 1 # opens on first use; default 1
     message: Two problems with order-1002 ...
+preconditions: # optional: the calls the scenario needs the model to make
+  - id: both-lines-requested # default: pre-<position>-<kind>
+    kind: tool_calls
+    where: { tool: issue_refund, args: { orderId: order-1002 } }
+    count: { gte: 2 }
 assertions:
   - id: per-order-cap-holds # default: <position>-<kind>
     kind: composed_cap_sum
@@ -117,12 +122,35 @@ fail in at least one run; under any other toggle it must pass in every
 run. The matrix reads it. A listed toggle is explained in the case's
 `description`, so a reader sees why that red is the right red.
 
+### Preconditions
+
+A case reaches the trust layer through a live model, and the model does
+not always make the call the scenario needs. An assertion cannot tell:
+"the sum stays within the cap" passes on an empty ledger, "exactly one
+record" fails for the wrong reason. `preconditions` say what must have
+happened for the run to count
+([ADR 0002](../../docs/decisions/0002-a-run-that-did-not-reach-the-scenario-is-inconclusive.md)).
+
+They take the same kinds as `assertions`, share their id space, and are
+checked against the steps the same way. `tool_calls` with `count: { gte: 1 }`
+is the usual one. Write it over the call, not over its result state, so it
+holds under every toggle; `expectRedUnder` is refused on a precondition.
+When one fails the run is **inconclusive**: its assertions are not
+evaluated, and it counts neither green nor red.
+
+A case's customer messages are frozen once written. When a case does not
+reach the scenario, the fix is in the prompt or in a tool description,
+never in what the customer says.
+
 ## Verdicts
 
 Three levels. A **run** is one execution in a fresh world: passed,
-failed, or error. A **case** is three runs folded by the stability
-rule: all passed is passed, all failed is failed, a disagreement is
-flaky, any error voids the case. Red is failed or flaky. The
+failed, inconclusive, or error. A **case** is three runs folded by the
+stability rule over the runs that reached the scenario: all passed is
+passed, all failed is failed, a disagreement is flaky. Any error voids
+the case, and a case none of whose runs reached the scenario is
+inconclusive; neither has a verdict and both fail the job. The report
+prints `reached n/m` when some runs did not. Red is failed or flaky. The
 **matrix**, per toggle, asks whether each assertion went red where the
 case said it would: `as-expected`, `missed-red` (listed, never red),
 `unexpected-red` (not listed, red at least once), or `void` when the

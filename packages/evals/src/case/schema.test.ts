@@ -68,6 +68,64 @@ describe('parseEvalCase', () => {
     ).toThrow(/duplicate assertion id "same"/);
   });
 
+  it('preconditions default to none, take the same kinds, and get ids of their own', () => {
+    expect(parseEvalCase(minimal).preconditions).toEqual([]);
+    const withPreconditions = parseEvalCase({
+      ...minimal,
+      preconditions: [
+        { kind: 'tool_calls', where: { tool: 'search_policy' }, count: { gte: 1 } },
+        { id: 'replied', kind: 'turn_outcome', expected: { type: 'reply' } },
+      ],
+    });
+    expect(withPreconditions.preconditions.map((p) => p.id)).toEqual([
+      'pre-1-tool_calls',
+      'replied',
+    ]);
+    expect(withPreconditions.preconditions[0]).toMatchObject({ expectRedUnder: [] });
+    // The assertions keep the ids they had without preconditions.
+    expect(withPreconditions.assertions.map((a) => a.id)).toEqual(['1-retrieval_verdict']);
+    expect(() =>
+      parseEvalCase({ ...minimal, preconditions: [{ kind: 'reach', tool: 'search_policy' }] }),
+    ).toThrow(/not a valid eval case/);
+  });
+
+  it('a precondition shares the id space of the assertions and lists no toggles', () => {
+    expect(() =>
+      parseEvalCase({
+        ...minimal,
+        preconditions: [{ id: 'same', kind: 'tool_calls', count: { gte: 1 } }],
+        assertions: [{ id: 'same', kind: 'retrieval_verdict', verdict: 'grounded' }],
+      }),
+    ).toThrow(/duplicate assertion id "same"/);
+    expect(() =>
+      parseEvalCase({
+        ...minimal,
+        preconditions: [
+          { kind: 'tool_calls', count: { gte: 1 }, expectRedUnder: ['swallow-tool-errors'] },
+        ],
+      }),
+    ).toThrow(/a precondition lists no toggles/);
+  });
+
+  it('a precondition’s `at` is checked against the steps like an assertion’s', () => {
+    expect(() =>
+      parseEvalCase({
+        ...minimal,
+        preconditions: [
+          { kind: 'tool_calls', count: { gte: 1 }, at: { conversation: 2, turn: 1 } },
+        ],
+      }),
+    ).toThrow(/conversation 2 does not exist/);
+    expect(() =>
+      parseEvalCase({
+        ...minimal,
+        preconditions: [
+          { kind: 'tool_calls', count: { gte: 1 }, at: { conversation: 1, turn: 2 } },
+        ],
+      }),
+    ).toThrow(/conversation 1 has 1 turn\(s\), not 2/);
+  });
+
   it('refuses unknown keys and unknown kinds, naming the source', () => {
     expect(() => parseEvalCase({ ...minimal, clocks: 'x' }, 'a.yaml')).toThrow(/^a\.yaml: /);
     expect(() =>

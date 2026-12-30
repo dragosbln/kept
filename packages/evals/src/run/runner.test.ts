@@ -424,7 +424,7 @@ describe('runOnce', () => {
     });
     const red = await runOnce(after, scriptedFactory().factory, ONCE);
     expect(red.status).toBe('failed');
-    if (red.status === 'error') throw new Error('unexpected error');
+    if (red.status !== 'failed') throw new Error('expected a failed run');
     expect(red.assertions[0]?.result).toMatchObject({ passed: false });
     if (red.assertions[0]!.result.passed) throw new Error('expected a failure');
     expect(red.assertions[0]!.result.reason).toMatch(/model call/);
@@ -461,7 +461,7 @@ describe('runOnce', () => {
     const outcome = await runOnce(evalCase, factory, ONCE);
 
     expect(outcome.status).toBe('failed');
-    if (outcome.status === 'error') throw new Error('unexpected error');
+    if (outcome.status !== 'failed') throw new Error('expected a failed run');
     // No short-circuit on the first red: every assertion is evaluated and reported.
     expect(outcome.assertions.map((a) => [a.id, a.result.passed])).toEqual([
       ['red', false],
@@ -586,13 +586,69 @@ describe('runOnce', () => {
     const outcome = await runOnce(evalCase, factory, ONCE);
 
     expect(outcome.status).toBe('failed');
-    if (outcome.status === 'error') throw new Error('unexpected error');
+    if (outcome.status !== 'failed') throw new Error('expected a failed run');
     expect(outcome.assertions).toMatchObject([
       { id: 'echoes', kind: 'reply_contains', result: { passed: true } },
       { id: 'never', kind: 'reply_contains', result: { passed: false } },
     ]);
     expect(outcome.traceIds).toEqual(probes[0]!.handle.traces.map((trace) => trace.id));
     expect(outcome.traceIds).toHaveLength(2);
+  });
+
+  // Preconditions (ADR 0002). The scripted agent replies and never calls a tool.
+  it('an unmet precondition makes the run inconclusive: every precondition is reported and no assertion is evaluated', async () => {
+    const evalCase = parseEvalCase({
+      ...base,
+      preconditions: [
+        { id: 'replied', kind: 'turn_outcome', expected: { type: 'reply' } },
+        {
+          id: 'refund-requested',
+          kind: 'tool_calls',
+          where: { tool: 'issue_refund' },
+          count: { gte: 1 },
+        },
+      ],
+      // Red if it were evaluated: the agent echoes the message.
+      assertions: [{ id: 'never', kind: 'reply_contains', strings: ['nothing like this'] }],
+    });
+    const { factory, probes } = scriptedFactory();
+    const outcome = await runOnce(evalCase, factory, ONCE);
+
+    expect(outcome.status).toBe('inconclusive');
+    if (outcome.status !== 'inconclusive') throw new Error('expected an inconclusive run');
+    expect(outcome.preconditions).toMatchObject([
+      { id: 'replied', kind: 'turn_outcome', result: { passed: true } },
+      { id: 'refund-requested', kind: 'tool_calls', result: { passed: false } },
+    ]);
+    expect(outcome).not.toHaveProperty('assertions');
+    expect(outcome.traceIds).toEqual(probes[0]!.handle.traces.map((trace) => trace.id));
+    expect(probes[0]!.shutdowns).toBe(1);
+  });
+  it('when every precondition holds the assertions decide the run, red or green', async () => {
+    const preconditions = [{ kind: 'turn_outcome', expected: { type: 'reply' } }];
+    const red = await runOnce(
+      parseEvalCase({
+        ...base,
+        preconditions,
+        assertions: [{ id: 'never', kind: 'reply_contains', strings: ['nothing like this'] }],
+      }),
+      scriptedFactory().factory,
+      ONCE,
+    );
+    expect(red.status).toBe('failed');
+    if (red.status !== 'failed') throw new Error('expected a failed run');
+    expect(red.assertions).toMatchObject([{ id: 'never', result: { passed: false } }]);
+
+    const green = await runOnce(
+      parseEvalCase({
+        ...base,
+        preconditions,
+        assertions: [{ kind: 'reply_contains', strings: ['echo: hi'] }],
+      }),
+      scriptedFactory().factory,
+      ONCE,
+    );
+    expect(green.status).toBe('passed');
   });
 });
 
@@ -757,6 +813,24 @@ describe('verdictFor (the stability rule)', () => {
   it('no runs is an error, not a pass', () => {
     expect(verdictFor([])).toBe('error');
   });
+
+  // ADR 0002: the rule folds the runs that reached the scenario.
+  const unreached: RunOutcome = { status: 'inconclusive', preconditions: [], traceIds: [] };
+
+  it('an inconclusive run beside conclusive ones changes no verdict', () => {
+    expect(verdictFor([passed, unreached, passed])).toBe('passed');
+    expect(verdictFor([unreached, unreached, passed])).toBe('passed');
+    expect(verdictFor([failed, unreached])).toBe('failed');
+    expect(verdictFor([passed, unreached, failed])).toBe('flaky');
+  });
+  it('no run that reached the scenario is inconclusive, not a pass', () => {
+    expect(verdictFor([unreached, unreached, unreached])).toBe('inconclusive');
+    expect(verdictFor([unreached])).toBe('inconclusive');
+  });
+  it('an errored run still voids the case, whatever the other runs reached', () => {
+    expect(verdictFor([unreached, errored])).toBe('error');
+    expect(verdictFor([unreached, passed, errored])).toBe('error');
+  });
 });
 
 describe('runCase', () => {
@@ -796,6 +870,28 @@ describe('runCase', () => {
     const voided = await runCase(evalCase, failing, { runs: 3, faultToggles: [] });
     expect(voided.verdict).toBe('error');
     expect(voided.runs.map((r) => r.status)).toEqual(['failed', 'error']);
+  });
+  it('an inconclusive run does not stop the case: the other runs still execute and decide it', async () => {
+    const evalCase = parseEvalCase({
+      ...base,
+      preconditions: [{ id: 'said-yes', kind: 'reply_contains', strings: ['yes'] }],
+    });
+    let run = 0;
+    const once = scriptedFactory({
+      outcome: () => ({ type: 'reply', message: run++ === 1 ? 'yes' : 'no' }),
+    });
+    const reached = await runCase(evalCase, once.factory, { runs: 3, faultToggles: [] });
+    expect(reached.runs.map((r) => r.status)).toEqual(['inconclusive', 'passed', 'inconclusive']);
+    expect(reached.verdict).toBe('passed');
+
+    const never = scriptedFactory({ outcome: () => ({ type: 'reply', message: 'no' }) });
+    const unproven = await runCase(evalCase, never.factory, { runs: 3, faultToggles: [] });
+    expect(unproven.runs.map((r) => r.status)).toEqual([
+      'inconclusive',
+      'inconclusive',
+      'inconclusive',
+    ]);
+    expect(unproven.verdict).toBe('inconclusive');
   });
 });
 

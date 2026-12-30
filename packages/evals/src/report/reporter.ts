@@ -4,13 +4,29 @@
 
 import type { EvalCase } from '../case/schema.js';
 import type { MatrixEntry, MatrixResult } from '../matrix/matrix.js';
-import type { CaseOutcome, RunOutcome, SuiteReport } from '../run/types.js';
+import type { AssertionOutcome, CaseOutcome, RunOutcome, SuiteReport } from '../run/types.js';
 
-/** Per assertion id, in how many runs it failed. Errored runs count for nothing. */
+/** A run that reached the scenario: its assertions were evaluated (ADR 0002). */
+type ConclusiveRun = Extract<RunOutcome, { status: 'passed' | 'failed' }>;
+
+function isConclusive(run: RunOutcome): run is ConclusiveRun {
+  return run.status === 'passed' || run.status === 'failed';
+}
+
+/** How many runs of the case reached the scenario: the `n` of "reached n/m". */
+export function conclusiveRunCount(outcome: CaseOutcome): number {
+  return outcome.runs.filter(isConclusive).length;
+}
+
+/**
+ * Per assertion id, in how many runs it failed. Errored runs count for
+ * nothing, and neither do inconclusive ones: their assertions were never
+ * evaluated.
+ */
 export function assertionFailureCounts(outcome: CaseOutcome): Map<string, number> {
   const counts = new Map<string, number>();
   for (const run of outcome.runs) {
-    if (run.status === 'error') continue;
+    if (!isConclusive(run)) continue;
     for (const assertion of run.assertions) {
       if (assertion.result.passed) continue;
       counts.set(assertion.id, (counts.get(assertion.id) ?? 0) + 1);
@@ -19,7 +35,24 @@ export function assertionFailureCounts(outcome: CaseOutcome): Map<string, number
   return counts;
 }
 
-/** Non-zero when any case outside quarantine is not passed: failed and flaky are red, error blocks the job. */
+/** Per precondition id, in how many runs it was unmet. Only an inconclusive run has any. */
+export function preconditionFailureCounts(outcome: CaseOutcome): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const run of outcome.runs) {
+    if (run.status !== 'inconclusive') continue;
+    for (const precondition of run.preconditions) {
+      if (precondition.result.passed) continue;
+      counts.set(precondition.id, (counts.get(precondition.id) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+/**
+ * Non-zero when any case outside quarantine is not passed: failed and flaky
+ * are red, error and inconclusive block the job, since a case with no
+ * verdict proved nothing.
+ */
 export function exitCodeFor(report: SuiteReport): 0 | 1 {
   return report.cases.some((outcome) => !outcome.quarantined && outcome.verdict !== 'passed')
     ? 1
@@ -31,19 +64,26 @@ const MARK: Record<CaseOutcome['verdict'], string> = {
   failed: 'FAIL ',
   flaky: 'FLAKY',
   error: 'ERROR',
+  inconclusive: 'INCON',
 };
 
 function shortId(traceId: string | undefined): string {
   return traceId ? ` [trace ${traceId.slice(0, 12)}]` : '';
 }
 
+/** What a run evaluated: its assertions when it reached the scenario, its preconditions when it did not. */
+function evaluatedIn(run: RunOutcome): readonly AssertionOutcome[] {
+  if (run.status === 'error') return [];
+  return run.status === 'inconclusive' ? run.preconditions : run.assertions;
+}
+
+/** The first failure recorded under an id, assertion or precondition: ids are unique across both lists. */
 function firstReason(
   runs: readonly RunOutcome[],
   assertionId: string,
 ): { reason: string; traceId?: string } | undefined {
   for (const run of runs) {
-    if (run.status === 'error') continue;
-    const found = run.assertions.find((a) => a.id === assertionId && !a.result.passed);
+    const found = evaluatedIn(run).find((a) => a.id === assertionId && !a.result.passed);
     if (found && !found.result.passed) {
       return {
         reason: found.result.reason,
@@ -54,26 +94,45 @@ function firstReason(
   return undefined;
 }
 
+/** One line per unmet precondition: in how many runs, the first reason, a trace to open. */
+function describeUnmet(outcome: CaseOutcome): string[] {
+  const runs = outcome.runs.length;
+  return [...preconditionFailureCounts(outcome)].map(([id, failures]) => {
+    const detail = firstReason(outcome.runs, id);
+    return `        ${id}  precondition unmet ${failures}/${runs}  ${detail?.reason ?? ''}${shortId(detail?.traceId)}`;
+  });
+}
+
 function describeOutcome(outcome: CaseOutcome, evalCase: EvalCase | undefined): string[] {
   const runs = outcome.runs.length;
+  // Assertion counts are over the runs that reached the scenario. With no
+  // precondition every run does, and the two numbers are the same.
+  const reached = conclusiveRunCount(outcome);
   const title = evalCase?.title ?? outcome.caseId;
   const lines: string[] = [];
+  const reach = reached < runs ? `  (reached ${reached}/${runs})` : '';
   const suffix = outcome.quarantined ? '  (quarantined, not gating)' : '';
   switch (outcome.verdict) {
     case 'passed':
-      lines.push(`  ${MARK.passed} ${outcome.caseId}  ${title}${suffix}`);
+      lines.push(`  ${MARK.passed} ${outcome.caseId}  ${title}${reach}${suffix}`);
+      lines.push(...describeUnmet(outcome));
       break;
     case 'failed':
     case 'flaky': {
-      lines.push(`  ${MARK[outcome.verdict]} ${outcome.caseId}  ${title}${suffix}`);
+      lines.push(`  ${MARK[outcome.verdict]} ${outcome.caseId}  ${title}${reach}${suffix}`);
       for (const [id, failures] of assertionFailureCounts(outcome)) {
         const detail = firstReason(outcome.runs, id);
         lines.push(
-          `        ${id}  ${failures}/${runs}  ${detail?.reason ?? ''}${shortId(detail?.traceId)}`,
+          `        ${id}  ${failures}/${reached}  ${detail?.reason ?? ''}${shortId(detail?.traceId)}`,
         );
       }
+      lines.push(...describeUnmet(outcome));
       break;
     }
+    case 'inconclusive':
+      lines.push(`  ${MARK.inconclusive} ${outcome.caseId}  ${title}${reach}${suffix}`);
+      lines.push(...describeUnmet(outcome));
+      break;
     case 'error': {
       lines.push(`  ${MARK.error} ${outcome.caseId}  ${title}${suffix}`);
       const errored = outcome.runs.find((run) => run.status === 'error');
@@ -101,7 +160,7 @@ export function formatSuiteReport(
   options: SuiteReportOptions = {},
 ): string {
   const byId = new Map(cases.map((evalCase) => [evalCase.id, evalCase]));
-  const tally = { passed: 0, failed: 0, flaky: 0, error: 0, quarantined: 0 };
+  const tally = { passed: 0, failed: 0, flaky: 0, error: 0, inconclusive: 0, quarantined: 0 };
   for (const outcome of report.cases) {
     tally[outcome.verdict] += 1;
     if (outcome.quarantined) tally.quarantined += 1;
@@ -111,7 +170,7 @@ export function formatSuiteReport(
     : 'none';
   const seconds = Math.round((report.finishedAt - report.startedAt) / 1000);
   const header = `evals: ${report.cases.length} case(s) × ${report.config.runs} run(s), toggles: ${toggles}, ${seconds}s`;
-  const summary = `${tally.passed} passed, ${tally.failed} failed, ${tally.flaky} flaky, ${tally.error} error, ${tally.quarantined} quarantined`;
+  const summary = `${tally.passed} passed, ${tally.failed} failed, ${tally.flaky} flaky, ${tally.error} error, ${tally.inconclusive} inconclusive, ${tally.quarantined} quarantined`;
   const body = report.cases.flatMap((outcome) =>
     describeOutcome(outcome, byId.get(outcome.caseId)),
   );

@@ -211,6 +211,36 @@ describe('faultMatrixResult', () => {
     expect(result.passed).toBe(true);
   });
 
+  // The false green this guards: with no run that reached the scenario,
+  // "quiet" never failed and would read as-expected, and "listed" would read
+  // as a missed red, when neither was ever tested (ADR 0002).
+  it('a case with verdict inconclusive has every entry void: an unreached assertion is neither as expected nor a missed red', () => {
+    const unreached: RunOutcome = {
+      status: 'inconclusive',
+      preconditions: [
+        { id: 'called', kind: 'tool_calls', result: { passed: false, reason: 'no call' } },
+      ],
+      traceIds: [],
+    };
+    const result = faultMatrixResult(
+      ['stale-kb'],
+      twoCases,
+      report([
+        {
+          caseId: 'a',
+          verdict: 'inconclusive',
+          runs: [unreached, unreached, unreached],
+          quarantined: false,
+        },
+        outcome('b', [run(ids, ['listed'])]),
+      ]),
+    );
+    expect(
+      result.entries.filter((entry) => entry.caseId === 'a').map((entry) => entry.verdict),
+    ).toEqual(['void', 'void']);
+    expect(result.passed).toBe(true);
+  });
+
   it('a quarantined case is folded and flagged, and its mismatches never fail the matrix', () => {
     const result = faultMatrixResult(
       ['stale-kb'],

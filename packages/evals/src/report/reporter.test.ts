@@ -3,10 +3,12 @@ import type { MatrixEntry, MatrixResult } from '../matrix/matrix.js';
 import type { CaseOutcome, RunOutcome, SuiteReport } from '../run/types.js';
 import {
   assertionFailureCounts,
+  conclusiveRunCount,
   exitCodeFor,
   exitCodeForMatrix,
   formatMatrixReport,
   formatSuiteReport,
+  preconditionFailureCounts,
 } from './reporter.js';
 
 const passed = (id: string): RunOutcome => ({
@@ -26,6 +28,14 @@ const errored: RunOutcome = {
   error: { kind: 'boot_failed', message: 'no database' },
   traceIds: [],
 };
+/** A run that did not reach the scenario: one unmet precondition, no assertions. */
+const unreached = (id: string, reason: string): RunOutcome => ({
+  status: 'inconclusive',
+  preconditions: [
+    { id, kind: 'tool_calls', result: { passed: false, reason, traceId: 'fedcba987654321' } },
+  ],
+  traceIds: ['fedcba987654321'],
+});
 
 function report(cases: CaseOutcome[]): SuiteReport {
   return { startedAt: 0, finishedAt: 12_000, config: { runs: 3, faultToggles: [] }, cases };
@@ -40,6 +50,17 @@ describe('exitCodeFor', () => {
     expect(exitCodeFor(report([green, { ...red, quarantined: true }]))).toBe(0);
     expect(exitCodeFor(report([{ ...green, verdict: 'error' }]))).toBe(1);
   });
+
+  it('an inconclusive case fails the job like an error does: it proved nothing', () => {
+    const unproven: CaseOutcome = {
+      caseId: 'a',
+      verdict: 'inconclusive',
+      runs: [],
+      quarantined: false,
+    };
+    expect(exitCodeFor(report([unproven]))).toBe(1);
+    expect(exitCodeFor(report([{ ...unproven, quarantined: true }]))).toBe(0);
+  });
 });
 
 describe('assertionFailureCounts', () => {
@@ -51,6 +72,40 @@ describe('assertionFailureCounts', () => {
       quarantined: false,
     };
     expect([...assertionFailureCounts(outcome)]).toEqual([['cited', 1]]);
+  });
+
+  it('an inconclusive run counts for nothing: its assertions were never evaluated', () => {
+    const outcome: CaseOutcome = {
+      caseId: 'c',
+      verdict: 'flaky',
+      runs: [failed('cited', 'no §6'), unreached('searched', 'no search'), passed('cited')],
+      quarantined: false,
+    };
+    expect([...assertionFailureCounts(outcome)]).toEqual([['cited', 1]]);
+    expect(conclusiveRunCount(outcome)).toBe(2);
+  });
+});
+
+describe('preconditionFailureCounts', () => {
+  it('counts, per precondition id, the runs it was unmet in; passed preconditions and other runs count for nothing', () => {
+    const twoPreconditions: RunOutcome = {
+      status: 'inconclusive',
+      preconditions: [
+        { id: 'first-call', kind: 'tool_calls', result: { passed: true } },
+        { id: 'second-call', kind: 'tool_calls', result: { passed: false, reason: 'no call' } },
+      ],
+      traceIds: [],
+    };
+    const outcome: CaseOutcome = {
+      caseId: 'c',
+      verdict: 'passed',
+      runs: [twoPreconditions, unreached('first-call', 'no call'), passed('cap'), errored],
+      quarantined: false,
+    };
+    expect([...preconditionFailureCounts(outcome)]).toEqual([
+      ['second-call', 1],
+      ['first-call', 1],
+    ]);
   });
 });
 
@@ -75,8 +130,69 @@ describe('formatSuiteReport', () => {
     expect(text).toContain('cited  1/3  reply had no §6 [trace abcdef123456]');
     expect(text).toContain('ERROR boom  boom  (quarantined, not gating)');
     expect(text).toContain('boot_failed: no database');
-    expect(text).toContain('1 passed, 0 failed, 1 flaky, 1 error, 1 quarantined');
+    expect(text).toContain('1 passed, 0 failed, 1 flaky, 1 error, 0 inconclusive, 1 quarantined');
     expect(text.endsWith('exit 1')).toBe(true);
+  });
+
+  it('a case no run of which reached the scenario is INCON, with each unmet precondition under it', () => {
+    const text = formatSuiteReport(
+      report([
+        {
+          caseId: 'never-asked',
+          verdict: 'inconclusive',
+          runs: [
+            unreached('refund-requested', 'Unexpected tool calls count: 0'),
+            unreached('refund-requested', 'Unexpected tool calls count: 0'),
+            unreached('refund-requested', 'Unexpected tool calls count: 0'),
+          ],
+          quarantined: false,
+        },
+      ]),
+      [{ id: 'never-asked', title: 'The model never called' } as never],
+    );
+    expect(text).toContain('INCON never-asked  The model never called  (reached 0/3)');
+    expect(text).toContain(
+      'refund-requested  precondition unmet 3/3  Unexpected tool calls count: 0 [trace fedcba987654]',
+    );
+    expect(text).toContain('0 passed, 0 failed, 0 flaky, 0 error, 1 inconclusive, 0 quarantined');
+    expect(text.endsWith('exit 1')).toBe(true);
+  });
+
+  it('a verdict over fewer runs says how many reached, and counts assertion failures over those', () => {
+    const text = formatSuiteReport(
+      report([
+        {
+          caseId: 'held',
+          verdict: 'passed',
+          runs: [passed('cap'), unreached('refund-requested', 'no call'), passed('cap')],
+          quarantined: false,
+        },
+        {
+          caseId: 'wobbly',
+          verdict: 'flaky',
+          runs: [failed('cap', 'over'), unreached('refund-requested', 'no call'), passed('cap')],
+          quarantined: false,
+        },
+      ]),
+    );
+    expect(text).toContain('PASS  held  held  (reached 2/3)');
+    expect(text).toContain('FLAKY wobbly  wobbly  (reached 2/3)');
+    // One failure in the two runs that reached, not in three.
+    expect(text).toContain('cap  1/2  over [trace abcdef123456]');
+    expect(text.match(/refund-requested {2}precondition unmet 1\/3 {2}no call/g)).toHaveLength(2);
+    // Reaching in some runs is enough for a verdict: the green case does not fail the job.
+    expect(
+      exitCodeFor(
+        report([
+          {
+            caseId: 'held',
+            verdict: 'passed',
+            runs: [passed('cap'), unreached('refund-requested', 'no call')],
+            quarantined: false,
+          },
+        ]),
+      ),
+    ).toBe(0);
   });
 
   it('under a toggle the suite does not gate: the footer says so instead of an exit code', () => {

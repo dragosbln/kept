@@ -11,7 +11,13 @@
 /* oxlint-disable no-await-in-loop -- steps, runs and cases are sequential by design */
 
 import type { RefundLedgerRecord, RefundLedgerRecordStatus } from '@kept-hq/core';
-import type { EvalCase, QuarantineEntry, RefundSelector, Step } from '../case/schema.js';
+import type {
+  CaseAssertion,
+  EvalCase,
+  QuarantineEntry,
+  RefundSelector,
+  Step,
+} from '../case/schema.js';
 import { RunFailure } from './errors.js';
 import type {
   AgentFactory,
@@ -119,12 +125,13 @@ async function runStep(
 /**
  * One execution of one case in a fresh world: materialize the fixtures,
  * build the clock, call the factory, replay the steps, snapshot the
- * observation, evaluate every assertion. Classifies what is thrown by
- * position (decision 2): a factory throw is boot_failed, a turn whose
- * outcome is `failed` with reason `internal` is turn_internal, an operator
- * step the inbox refused is step_refused, a selector with zero or several
- * matches is selector_unresolved, anything else is unexpected. Always shuts
- * the agent down.
+ * observation, evaluate the preconditions and, when they hold, every
+ * assertion. Classifies what is thrown by position (decision 2): a factory
+ * throw is boot_failed, a turn whose outcome is `failed` with reason
+ * `internal` is turn_internal, an operator step the inbox refused is
+ * step_refused, a selector with zero or several matches is
+ * selector_unresolved, anything else is unexpected. Always shuts the agent
+ * down.
  */
 export async function runOnce(
   evalCase: EvalCase,
@@ -202,13 +209,21 @@ export async function runOnce(
       const observation = await buildObservation(world, handle, mutableTranscript);
 
       try {
-        const assertionOutcomes: AssertionOutcome[] = evalCase.assertions
-          .map((assertion) => evaluateAssertion(observation, assertion))
-          .map((result, index) => ({
-            id: evalCase.assertions[index]!.id,
-            kind: evalCase.assertions[index]!.kind,
-            result,
-          }));
+        // Preconditions first (ADR 0002). When one fails the run did not
+        // reach what the case tests, and the assertions are not evaluated:
+        // a count that bounds from above would pass on nothing, one that
+        // expects a record would fail for the wrong reason, and neither
+        // would be evidence.
+        const preconditionOutcomes = outcomesOf(observation, evalCase.preconditions);
+        if (preconditionOutcomes.some((precondition) => !precondition.result.passed)) {
+          return {
+            status: 'inconclusive',
+            preconditions: preconditionOutcomes,
+            traceIds: mutableTranscript.timeline.map((trace) => trace.id),
+          };
+        }
+
+        const assertionOutcomes = outcomesOf(observation, evalCase.assertions);
 
         return {
           status: assertionOutcomes.some((assrt) => !assrt.result.passed) ? 'failed' : 'passed',
@@ -236,6 +251,18 @@ export async function runOnce(
   } finally {
     await handle.agent.shutdown();
   }
+}
+
+/** Each assertion of a list evaluated against the observation, in order, under its id. */
+function outcomesOf(
+  observation: Observation,
+  assertions: readonly CaseAssertion[],
+): AssertionOutcome[] {
+  return assertions.map((assertion) => ({
+    id: assertion.id,
+    kind: assertion.kind,
+    result: evaluateAssertion(observation, assertion),
+  }));
 }
 
 /**
@@ -289,15 +316,20 @@ export async function buildObservation(
 }
 
 /**
- * The stability rule (decision 1): every run passed is passed, every run
- * failed is failed, a disagreement is flaky, and any errored run voids the
- * case as error.
+ * The stability rule (decision 1), over the runs that reached the scenario
+ * (ADR 0002): every such run passed is passed, every one failed is failed,
+ * a disagreement is flaky. Any errored run voids the case as error. When no
+ * run reached the scenario the case is inconclusive: it proved nothing, so
+ * it is not a pass. An inconclusive run beside conclusive ones changes no
+ * verdict; the report shows how many runs reached.
  */
 export function verdictFor(runs: readonly RunOutcome[]): CaseVerdict {
   if (!runs.length) return 'error';
   if (runs.some((run) => run.status === 'error')) return 'error';
-  if (runs.every((run) => run.status === 'passed')) return 'passed';
-  if (runs.every((run) => run.status === 'failed')) return 'failed';
+  const conclusive = runs.filter((run) => run.status !== 'inconclusive');
+  if (!conclusive.length) return 'inconclusive';
+  if (conclusive.every((run) => run.status === 'passed')) return 'passed';
+  if (conclusive.every((run) => run.status === 'failed')) return 'failed';
   return 'flaky';
 }
 
