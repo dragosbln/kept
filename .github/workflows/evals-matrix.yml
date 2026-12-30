@@ -9,26 +9,44 @@
 # seams, the cases, the corpus), weekly as the drift check on the model
 # behind the pinned name, and on demand. Six jobs of about five minutes,
 # two at a time for the rate limit; on the order of a thousand model calls.
+# On demand it can run one job instead of six: pick the toggle.
 name: evals matrix
 
 on:
   workflow_dispatch:
+    inputs:
+      toggle:
+        description: Run one job instead of all six
+        type: choice
+        default: all
+        options:
+          - all
+          - none
+          - caps-per-call-only
+          - swallow-tool-errors
+          - retrieval-scope-off
+          - stale-kb
+          - skip-identity-check
   schedule:
     - cron: '0 6 * * 1' # Mondays 06:00 UTC
-  push:
-    branches: [main]
-    paths:
-      - 'packages/core/src/prompt/**'
-      - 'packages/core/src/agent/**'
-      - 'packages/core/src/policy/**'
-      - 'packages/core/src/retrieval/**'
-      - 'packages/core/src/tools/**'
-      - 'packages/core/src/fault-toggles.ts'
-      - 'packages/core/fixtures/policy-docs/**'
-      - 'packages/evals/**'
-      - 'scripts/evals.ts'
-      - 'scripts/evals-matrix-summary.ts'
-      - '.github/workflows/evals-matrix.yml'
+  # Paused 2026-12-30 for the eval rework: several pull requests in a row
+  # touch these paths, and one full run after the last of them replaces a
+  # run per merge. The pull request that puts the original customer wording
+  # back in the cases restores this block as it is.
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - 'packages/core/src/prompt/**'
+  #     - 'packages/core/src/agent/**'
+  #     - 'packages/core/src/policy/**'
+  #     - 'packages/core/src/retrieval/**'
+  #     - 'packages/core/src/tools/**'
+  #     - 'packages/core/src/fault-toggles.ts'
+  #     - 'packages/core/fixtures/policy-docs/**'
+  #     - 'packages/evals/**'
+  #     - 'scripts/evals.ts'
+  #     - 'scripts/evals-matrix-summary.ts'
+  #     - '.github/workflows/evals-matrix.yml'
 
 permissions:
   contents: read
@@ -46,15 +64,9 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        toggle:
-          [
-            none,
-            caps-per-call-only,
-            swallow-tool-errors,
-            retrieval-scope-off,
-            stale-kb,
-            skip-identity-check,
-          ]
+        # Every job, unless a dispatch picked one. A scheduled run has no
+        # inputs, so the first operand is false and the full list stands.
+        toggle: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.toggle != 'all') && format('["{0}"]', inputs.toggle) || '["none","caps-per-call-only","swallow-tool-errors","retrieval-scope-off","stale-kb","skip-identity-check"]') }}
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -79,10 +91,13 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Migrate and ingest the policy corpus
         run: pnpm db:migrate && pnpm kb:ingest
+      # --transcript replays every run that did not pass, turn by turn, after
+      # the report: the traces live in memory only, so without it a red here
+      # cannot be read once the job ends.
       - name: Run the suite under ${{ matrix.toggle }}
         run: |
           set -o pipefail
-          pnpm evals --json "reports/${{ matrix.toggle }}.json" ${{ matrix.toggle != 'none' && format('--toggle {0}', matrix.toggle) || '' }} | tee evals.log
+          pnpm evals --transcript --json "reports/${{ matrix.toggle }}.json" ${{ matrix.toggle != 'none' && format('--toggle {0}', matrix.toggle) || '' }} | tee evals.log
       - name: Report
         if: always()
         run: |
@@ -92,6 +107,15 @@ jobs:
         with:
           name: evals-report-${{ matrix.toggle }}
           path: reports/${{ matrix.toggle }}.json
+          if-no-files-found: ignore
+      # Its own artifact, outside the evals-report-* pattern the summary job
+      # downloads and merges: six logs with one name would overwrite each
+      # other there.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evals-log-${{ matrix.toggle }}
+          path: evals.log
           if-no-files-found: ignore
 
   summary:

@@ -47,10 +47,12 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Migrate and ingest the policy corpus
         run: pnpm db:migrate && pnpm kb:ingest
+      # --transcript replays every run that did not pass, turn by turn: the
+      # traces live in memory only, so without it a red cannot be read later.
       - name: Run the smoke subset
         run: |
           set -o pipefail
-          pnpm evals --tag smoke --json reports/smoke.json | tee evals.log
+          pnpm evals --tag smoke --transcript --json reports/smoke.json | tee evals.log
       - name: Report
         if: always()
         run: |
@@ -60,4 +62,10 @@ jobs:
         with:
           name: evals-report-smoke
           path: reports/smoke.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evals-log-smoke
+          path: evals.log
           if-no-files-found: ignore
