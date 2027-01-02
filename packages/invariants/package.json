@@ -1,0 +1,23 @@
+{
+  "name": "@kept-hq/invariants",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Internal tooling: checks the references in docs/invariants.yaml and reports which invariants a diff touches.",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "yaml": "catalog:"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

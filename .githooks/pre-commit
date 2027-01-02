@@ -46,6 +46,9 @@ note() { printf '\n[pre-commit] %s\n' "$1"; }
 note 'eval boundary (ADR 0001)'
 node scripts/check-eval-boundary.mjs || status=1
 
+note 'invariant references (docs/specs/0001)'
+pnpm -s check:invariants || status=1
+
 if [ -n "$CODE" ]; then
   note 'lint (staged)'
   printf '%s\n' "$CODE" | tr '\n' '\0' | xargs -0 pnpm exec oxlint --deny-warnings || status=1
