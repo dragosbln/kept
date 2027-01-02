@@ -1,0 +1,102 @@
+# Invariants: the rules that must keep holding, where each one is
+# implemented and where it is validated.
+#
+# A row is listed only when everything it points to exists. Ids are
+# stable and the numbering has gaps: not every invariant is listed yet.
+#
+# References name a file, or a file and a name inside it: `path#name`.
+# The name is a top-level declaration (function, const, class, type) or,
+# in a test file, the exact title of a describe/it/test call. Line
+# numbers are never written here; tools compute them from the name.
+#
+# `validated` says what checks the rule, with a label:
+#   unit    a deterministic test, runs on every pull request
+#   type    a type the compiler enforces
+#   script  a check script, runs on every pull request
+#   eval    an eval case and assertion (`case-id#assertion-id`); runs on
+#           a pull request only when the case is tagged smoke
+#   review  nothing mechanical: a person reads every change to the
+#           implementing code
+
+invariants:
+  - id: OR-2
+    invariant: >-
+      A case's verdict comes from all of its runs: passed only if every
+      run passed, failed only if every run failed, flaky if they
+      disagree. An errored run, or no runs at all, leaves the case
+      without a verdict.
+    implemented:
+      - packages/evals/src/run/runner.ts#verdictFor
+    validated:
+      - unit: 'packages/evals/src/run/runner.test.ts#verdictFor (the stability rule)'
+
+  - id: OR-3
+    invariant: >-
+      Under a fault toggle, an assertion that lists the toggle must go
+      red in at least one run, and every other assertion must stay green
+      in every run. A quarantined case is reported and never fails the
+      matrix.
+    implemented:
+      - packages/evals/src/matrix/matrix.ts#matrixEntryVerdict
+      - packages/evals/src/matrix/matrix.ts#faultMatrixResult
+    validated:
+      - unit: 'packages/evals/src/matrix/matrix.test.ts#matrixEntryVerdict'
+      - unit: 'packages/evals/src/matrix/matrix.test.ts#faultMatrixResult'
+
+  - id: OR-4
+    invariant: >-
+      Every run starts in a fresh world on the case's own clock, and the
+      observation the assertions read is taken once, after the last
+      step.
+    implemented:
+      - packages/evals/src/run/runner.ts#runOnce
+      - packages/evals/src/run/runner.ts#buildObservation
+      - packages/evals/src/run/runner.ts#runCase
+    validated:
+      - unit: 'packages/evals/src/run/runner.test.ts#builds a fresh world per run: the factory is called once, with the materialized fixtures and a clock at the case clock'
+      - unit: 'packages/evals/src/run/runner.test.ts#the observation is taken once after the last step and every assertion runs against it'
+      - unit: 'packages/evals/src/run/runner.test.ts#runs the case config.runs times, each in a fresh world'
+
+  - id: OR-5
+    invariant: >-
+      An expectation never comes from the system under test: the cap-sum
+      assertion compares the ledger against the caps the case declared,
+      not the caps the engine ran with.
+    implemented:
+      - packages/evals/src/assertions/registry.ts#ASSERTIONS
+      - packages/evals/src/assertions/registry.ts#capScope
+    validated:
+      - unit: 'packages/evals/src/assertions/registry.test.ts#composed_cap_sum'
+      - review
+
+  - id: OR-7
+    invariant: >-
+      A prompt's identity is the SHA-256 of its exact text. The version
+      label is a claim; the hash is the fact.
+    implemented:
+      - packages/core/src/prompt/code-prompt-manager.ts#CodePromptManager
+    validated:
+      - unit: 'packages/core/src/prompt/code-prompt-manager.test.ts#hashes the exact text with SHA-256, hex-encoded'
+      - unit: 'packages/core/src/prompt/code-prompt-manager.test.ts#different text yields a different hash, whatever the version labels claim'
+
+  - id: OR-13
+    invariant: >-
+      A case that did not pass fails the job unless it is quarantined.
+      That includes a case with no verdict and, under a fault, an entry
+      with no verdict.
+    implemented:
+      - packages/evals/src/report/reporter.ts#exitCodeFor
+      - packages/evals/src/report/reporter.ts#exitCodeForMatrix
+    validated:
+      - unit: 'packages/evals/src/report/reporter.test.ts#is 0 only when every non-quarantined case passed'
+      - unit: 'packages/evals/src/report/reporter.test.ts#is 0 only when every gating entry is as expected; a void outside quarantine fails the job'
+
+  - id: OR-14
+    invariant: >-
+      The customer messages of an eval case do not change once written.
+      A case that stops reaching its scenario is fixed in the prompt or
+      the tools, never by rewording the customer.
+    implemented:
+      - packages/evals/cases/
+    validated:
+      - review
