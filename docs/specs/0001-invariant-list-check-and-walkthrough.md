@@ -1,6 +1,7 @@
 # 0001. Invariant list: reference check and walkthrough structure
 
-Status: proposed, awaiting the maintainer's approval
+Status: approved by the maintainer on 2027-01-02; clarified while the
+tests were written, see the last two sections
 Date: 2027-01-02
 
 ## Problem
@@ -51,7 +52,8 @@ type Row = {
   /** The references exactly as written in the list. */
   implemented: string[];
   validated: Array<
-    { label: 'review' } | { label: 'unit' | 'type' | 'script' | 'eval'; ref: string }
+    | { label: 'review' }
+    | { label: 'unit' | 'type' | 'script' | 'eval'; ref: string }
   >;
 };
 ```
@@ -156,9 +158,10 @@ type FileChange = {
 A hunk header is `@@ -a,b +c,d @@`; a missing `b` or `d` is 1. When `d`
 is 0 the hunk only removes lines and adds `c` to `deletionsAfter`.
 Otherwise it adds the range `[c, c + d - 1]`. The path comes from the
-`+++ b/` line, or from the `--- a/` line for a deleted file. A changed
-file with no hunk (a binary file, a mode change) has no ranges and no
-deletions.
+`+++ b/` line, or from the `--- a/` line for a deleted file. A file with
+no hunk (a binary file, a mode change, an empty new file) prints neither
+line, so its path comes from the `diff --git` line; it has no ranges and
+no deletions. The line `\ No newline at end of file` changes nothing.
 
 ## Which rows a diff touches
 
@@ -267,6 +270,11 @@ thin shell around the package: it reads files and runs git.
 reads files at `--head` through git, prints to standard output, and
 exits 1 only when the walkthrough has problems.
 
+The JSON output adds `base` (the merge base) and `head` (the commit)
+beside the walkthrough's keys. When the list does not exist at `--head`,
+`touched` uses the working tree's list and says so on standard error;
+that is what lets it run on a diff older than the list.
+
 `pnpm check` gains `check:invariants`, so CI runs it on every pull
 request with no workflow change. The pre-commit hook gains the same step.
 
@@ -301,6 +309,67 @@ only from `packages/invariants/src/index.ts` and use in-memory `Files`.
 
 The command itself is not unit tested. Its evidence is a run on this
 pull request and on the diff of closed PR #21.
+
+## Readings fixed while writing the tests
+
+Where the text above allowed more than one reading, the session that
+wrote the tests chose one. These are now part of the spec; each is a row
+or two in the tests.
+
+- A path with a backslash is refused.
+- `script` takes a file, so a directory under `script` is refused.
+- A named reference whose file is missing is `missing-file`, not
+  `not-found`.
+- A line break counts as a character that cannot continue an identifier:
+  a declaration may end its line with the name.
+- `$` is an identifier character: `const alpha$` does not declare
+  `alpha`, and `#$state` can be referenced.
+- `implementationTouched` and `validationTouched`: some reference on that
+  side is `changed` or `changed-at-or-below`.
+- A reference that does not resolve is reported with `ref`, `label` and
+  `problem` only.
+- `problems[].problem` is one of the three problem words, with no count.
+- An `eval` reference is a named reference, at its line in the case file.
+- `Row.validated` keeps the list's order.
+- In markdown, the other labels follow `validated, unit:`. A reference
+  with a problem keeps its side and is not linked. `## Problems` lists
+  every problem, whether or not its row is touched. A directory link ends
+  with `/`.
+- `renderMarkdown` takes its options as a second argument in which `repo`
+  and `head` are both optional.
+
+## Left open
+
+The tests accept every reading of these, or leave them out. What the
+implementation does today is in brackets; none of it is pinned.
+
+- The `path` of an issue about the document itself, and how deep a path
+  goes. [empty for the document; `invariants[0].id` for a row key;
+  `invariants[0].validated[1]` for an entry]
+- Which occurrence of a duplicate id is reported. [the later one]
+- Whether invalid YAML is a `ListError`. [yes, with an empty path]
+- `#name`, `path#` and `dir/#name`. [each is an issue]
+- A whitespace-only `invariant`. [an issue]
+- `review` listed twice. [accepted]
+- Whether a directory's `file` keeps its trailing slash, and which form
+  `isDirectory` and `list` receive. [kept; asked without the slash first]
+- `changedFiles` on an unchanged directory. [an empty list]
+- A directory that no longer exists at head. [`missing-file`]
+- Text before a test call. [`submit('x')` is not matched; `obj.test('x')`
+  is]
+- `var`, `enum` and generator functions. [not declarations here]
+- Tabs, doubled spaces, `it ('…')`, CRLF line endings. [not tested]
+- Title escapes other than an escaped quote. [every `\x` reads as `x`]
+- Eval cases in subdirectories of the cases directory. [not searched]
+- Diff paths with spaces or non-ASCII characters. [a trailing tab is
+  dropped; the command turns git's path quoting off]
+- What "sorted" means. [code-unit order]
+- `unlisted`, for a changed file named only by an unresolved reference or
+  reached only through an `eval` reference. [both count as named]
+- The order of `problems`. [list order, implemented before validated]
+- The separator before `(file:line)`, and the gap between two touched
+  rows. [one space; one blank line]
+- The singular in a directory count. [`changed (1 file)`]
 
 ## Limits this accepts
 
