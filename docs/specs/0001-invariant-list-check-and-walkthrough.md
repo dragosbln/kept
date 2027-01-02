@@ -44,6 +44,18 @@ invariants:
 `issues` holds every issue found, each with the `path` of the offending
 value (`invariants[2].validated[0]`) and a free-form `message`.
 
+```ts
+type Row = {
+  id: string;
+  invariant: string;
+  /** The references exactly as written in the list. */
+  implemented: string[];
+  validated: Array<
+    { label: 'review' } | { label: 'unit' | 'type' | 'script' | 'eval'; ref: string }
+  >;
+};
+```
+
 | Value         | Rule                                                                                                            |
 | ------------- | --------------------------------------------------------------------------------------------------------------- |
 | top level     | a mapping with one key, `invariants`: a non-empty list                                                          |
